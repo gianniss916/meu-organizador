@@ -71,6 +71,10 @@
   </div>
 
   <div id="toast" class="toast"></div>
-  <script type="module" src="./js/app.js"></script>
+  <script type="module">
+    import('./js/app.js').catch((err) => {
+      document.getElementById('authError').textContent = 'Erro: ' + (err.message || err);
+    });
+  </script>
 </body>
 </html>
