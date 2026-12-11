@@ -444,3 +444,18 @@ body {
   25%, 65% { border-color: var(--accent); box-shadow: 0 0 0 3px var(--accent-light); }
 }
 .bib-card.flash-focus { animation: flashHighlight 1.6s ease; }
+.mod-next {
+  font-size: 12px;
+  font-weight: 500;
+  color: var(--ink);
+  margin-top: 3px;
+}
+
+.bib-rebalance-box {
+  border-top: 1px dashed var(--border);
+  padding-top: 10px;
+  margin-top: 4px;
+  display: grid;
+  gap: 10px;
+}
+.bib-rebalance-box label { display: grid; gap: 4px; }
