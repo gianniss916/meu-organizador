@@ -1,0 +1,123 @@
+<!DOCTYPE html>
+<html lang="pt-BR">
+<head>
+  <meta charset="UTF-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
+  <meta name="theme-color" content="#8a5a3f">
+  <title>Meu Organizador</title>
+  <link rel="manifest" href="./manifest.json">
+  <link rel="icon" type="image/png" href="./icons/icon-192.png">
+  <link rel="apple-touch-icon" href="./icons/icon-192.png">
+  <link rel="stylesheet" href="./css/style.css">
+</head>
+<body>
+
+  <!-- TELA DE LOGIN -->
+  <section id="authView" class="auth-wrap">
+    <div class="auth-card">
+      <h1>Meu Organizador</h1>
+      <p class="sub">Entre com sua conta para sincronizar seus módulos.</p>
+      <form id="loginForm" class="auth-form">
+        <label>
+          <span>E-mail</span>
+          <input type="email" id="loginEmail" required autocomplete="email" placeholder="seu@email.com">
+        </label>
+        <label>
+          <span>Senha</span>
+          <input type="password" id="loginPass" required autocomplete="current-password" placeholder="••••••••">
+        </label>
+        <button type="submit" class="btn primary full" id="loginBtn">Entrar</button>
+        <p id="authError" class="auth-error"></p>
+      </form>
+    </div>
+  </section>
+
+  <!-- TELA DO APP -->
+  <div id="appView" class="hidden">
+    <header class="topbar">
+      <div class="topbar-inner">
+        <div class="top-left">
+          <button id="backBtn" class="btn hidden" aria-label="Voltar">← Início</button>
+          <div>
+            <div class="brand" id="topTitle">Meu Organizador</div>
+            <div class="sync-row">
+              <span class="sync-dot" id="syncDot"></span>
+              <span id="syncText" class="sync-text">Conectando...</span>
+            </div>
+          </div>
+        </div>
+        <div class="top-actions">
+          <button id="themeBtn" class="btn" title="Alternar tema">🌙</button>
+          <button id="logoutBtn" class="btn" title="Sair da conta">Sair</button>
+        </div>
+      </div>
+    </header>
+
+    <!-- INÍCIO LIMPO (MÓDULOS) -->
+    <main id="homeView" class="container">
+      <div class="home-intro">
+        <h1>Escolha o foco de agora</h1>
+        <p class="sub">Módulos separados, tudo sincronizado na mesma conta.</p>
+      </div>
+
+      <div class="module-grid">
+        <button class="mod-card" data-route="biblia">
+          <div class="mod-head">
+            <span class="mod-icon">📖</span>
+            <span class="mod-badge active">Ativo</span>
+          </div>
+          <h2>Bíblia</h2>
+          <p class="mod-desc">Plano de leitura dos Evangelhos (137 dias)</p>
+          <div class="mod-stat" id="statBiblia">Carregando...</div>
+        </button>
+
+        <button class="mod-card" data-route="livros">
+          <div class="mod-head">
+            <span class="mod-icon">📚</span>
+            <span class="mod-badge active">Ativo</span>
+          </div>
+          <h2>Livros</h2>
+          <p class="mod-desc">Roteiro: Fé, Filosofia &amp; Cidade</p>
+          <div class="mod-stat" id="statLivros">Carregando...</div>
+        </button>
+
+        <button class="mod-card soon" data-route="hoje">
+          <div class="mod-head">
+            <span class="mod-icon">☀️</span>
+            <span class="mod-badge">Em breve</span>
+          </div>
+          <h2>Hoje &amp; Hábitos</h2>
+          <p class="mod-desc">Rotina diária, bons hábitos e contagem de maus hábitos</p>
+          <div class="mod-stat">Módulo planejado</div>
+        </button>
+
+        <button class="mod-card soon" data-route="faculdade">
+          <div class="mod-head">
+            <span class="mod-icon">🎓</span>
+            <span class="mod-badge">Em breve</span>
+          </div>
+          <h2>Faculdade (UEM)</h2>
+          <p class="mod-desc">Matérias, provas, faltas e cálculo de notas</p>
+          <div class="mod-stat">Módulo planejado</div>
+        </button>
+
+        <button class="mod-card soon" data-route="pomodoro">
+          <div class="mod-head">
+            <span class="mod-icon">⏱️</span>
+            <span class="mod-badge">Em breve</span>
+          </div>
+          <h2>Pomodoro</h2>
+          <p class="mod-desc">Timer de foco com registro de tempo e Wake Lock</p>
+          <div class="mod-stat">Módulo planejado</div>
+        </button>
+      </div>
+    </main>
+
+    <!-- ÁREA DO MÓDULO ABERTO -->
+    <main id="moduleView" class="container hidden"></main>
+  </div>
+
+  <div id="toast" class="toast"></div>
+  <script type="module" src="./js/app.js"></script>
+</body>
+</html>
