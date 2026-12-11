@@ -91,7 +91,18 @@ async function saveModule(modName, payload) {
 }
 
 function updateHomeStats() {
-  document.getElementById('statBiblia').textContent = getBibliaSummary(state.biblia);
+  const bibInfo = getBibliaSummary(state.biblia);
+  const statBibEl = document.getElementById('statBiblia');
+  statBibEl.innerHTML = '';
+  const line1 = document.createElement('div');
+  line1.textContent = bibInfo.stat;
+  statBibEl.appendChild(line1);
+  if (bibInfo.next) {
+    const line2 = document.createElement('div');
+    line2.className = 'mod-next';
+    line2.textContent = bibInfo.next;
+    statBibEl.appendChild(line2);
+  }
   document.getElementById('statLivros').textContent = getLivrosSummary(state.livros);
 }
 
