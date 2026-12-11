@@ -1,628 +1,1154 @@
 import {
-  uid, todayIso, addDaysIso, isoToWeekday,
-  timeToMin, minToTime, WEEKDAYS_SHORT, WEEKDAYS_FULL, MONTH_NAMES, LIST_COLORS
+  uid, todayIso, addDaysIso, isoToWeekday, formatIsoBr, nowHHMM,
+  timeToMin, LIST_COLORS, MONTH_NAMES, WEEKDAYS_SHORT,
+  nextRepeatIso, getBibleInfoForDate, toggleBibleDayInData, getDayRoutineBlocks
 } from './org-data.js';
 
-let habitsEditing = false;
-let routineSelectedDay = new Date().getDay();
-let routineMobileWeek = false;
-let expandedHabitCalId = null;
-let habitCalCursor = (() => { const d = new Date(); return { y: d.getFullYear(), m: d.getMonth() }; })();
-let badTicker = null;
+let modalOpen = false;
+let taskView = 'hoje';
+let taskGroup = 'date';
+let calCursor = (() => { const d = new Date(); return { y: d.getFullYear(), m: d.getMonth() }; })();
+let calSelectedIso = todayIso();
+let calHiddenLists = new Set();
+let calSplit = false;
+let editTodayRoutine = false;
 
-export function isHabitsEditing() {
-  return habitsEditing;
+export function isTasksModalOpen() {
+  return modalOpen || editTodayRoutine;
 }
 
-function formatDurationMs(ms) {
-  if (ms < 0) ms = 0;
-  const totalHours = Math.floor(ms / 3600000);
-  const days = Math.floor(totalHours / 24);
-  const hours = totalHours % 24;
-  return `${days} dia${days === 1 ? '' : 's'} e ${hours}h`;
+function getList(org, listId) {
+  return org.lists.find((l) => l.id === listId) || org.lists[0];
 }
 
-function nowLocalInputStr() {
-  const d = new Date();
-  const pad = (n) => String(n).padStart(2, '0');
-  return `${d.getFullYear()}-${pad(d.getMonth() + 1)}-${pad(d.getDate())}T${pad(d.getHours())}:${pad(d.getMinutes())}`;
+function priorityColor(p) {
+  if (p === 3) return '#d94b3d';
+  if (p === 2) return '#d99a26';
+  if (p === 1) return '#3b7dd8';
+  return 'transparent';
 }
 
-function openHabitModal(org, existing, onSave) {
-  habitsEditing = true;
-  const isNew = !existing;
-  const h = existing ? JSON.parse(JSON.stringify(existing)) : {
-    id: uid('hab'),
+function completeTaskObj(org, task, completedOnIso) {
+  if (task.repeat && task.repeat !== 'none') {
+    const base = completedOnIso || task.dueDate || todayIso();
+    task.dueDate = nextRepeatIso(base, task.repeat);
+    task.subtasks = (task.subtasks || []).map((s) => ({ ...s, done: false }));
+    task.done = false;
+    return `Próxima em ${formatIsoBr(task.dueDate)}`;
+  }
+  task.done = true;
+  task.doneAt = completedOnIso || todayIso();
+  return null;
+}
+
+function openTaskModal(org, opts, onSave) {
+  modalOpen = true;
+  const isNew = !opts.task;
+  const t = opts.task ? JSON.parse(JSON.stringify(opts.task)) : {
+    id: uid('t'),
     title: '',
-    period: 'manha',
-    time: '',
-    days: [0, 1, 2, 3, 4, 5, 6],
-    createdAt: todayIso(),
-    logs: {}
+    listId: opts.listId || 'inbox',
+    dueDate: opts.dueDate !== undefined ? opts.dueDate : '',
+    dueTime: '',
+    priority: 0,
+    repeat: 'none',
+    subtasks: [],
+    done: false,
+    origin: 'manual',
+    subjectId: ''
   };
 
   const backdrop = document.createElement('div');
   backdrop.className = 'modal-backdrop';
   const box = document.createElement('div');
   box.className = 'modal-box';
-  const close = () => { habitsEditing = false; backdrop.remove(); };
+
+  const close = () => { modalOpen = false; backdrop.remove(); };
   backdrop.onclick = (e) => { if (e.target === backdrop) close(); };
 
-  const title = document.createElement('h2');
-  title.textContent = isNew ? 'Novo Bom Hábito' : 'Editar Hábito';
-
-  const inName = document.createElement('input');
-  inName.className = 'inp'; inName.placeholder = 'Ex.: Ler 20 min, Treinar, Creatina...';
-  inName.value = h.title;
-
-  const row = document.createElement('div');
-  row.className = 'edit-row';
-  const selP = document.createElement('select');
-  selP.className = 'inp';
-  [['manha', '🌅 Manhã'], ['tarde', '☀️ Tarde'], ['noite', '🌙 Noite'], ['qualquer', 'Qualquer hora']].forEach(([v, l]) => {
-    const o = document.createElement('option');
-    o.value = v; o.textContent = l;
-    if (h.period === v) o.selected = true;
-    selP.appendChild(o);
-  });
-  const inTime = document.createElement('input');
-  inTime.type = 'time'; inTime.className = 'inp'; inTime.value = h.time || '';
-  row.append(selP, inTime);
-
-  const wdLbl = document.createElement('div');
-  wdLbl.className = 'sub';
-  wdLbl.textContent = 'Dias da semana:';
-  const wdRow = document.createElement('div');
-  wdRow.className = 'wd-picker';
-  const activeDays = new Set(h.days || [0,1,2,3,4,5,6]);
-  WEEKDAYS_SHORT.forEach((lbl, idx) => {
-    const b = document.createElement('button');
-    b.type = 'button';
-    b.className = 'wd-btn' + (activeDays.has(idx) ? ' on' : '');
-    b.textContent = lbl[0];
-    b.onclick = () => {
-      if (activeDays.has(idx)) { if (activeDays.size > 1) activeDays.delete(idx); }
-      else activeDays.add(idx);
-      b.classList.toggle('on', activeDays.has(idx));
-    };
-    wdRow.appendChild(b);
-  });
-
-  const foot = document.createElement('div');
-  foot.className = 'modal-foot';
-  if (!isNew) {
-    const del = document.createElement('button');
-    del.type = 'button'; del.className = 'btn danger'; del.textContent = 'Excluir';
-    del.onclick = () => {
-      org.habits.good = org.habits.good.filter((x) => x.id !== h.id);
-      close(); onSave();
-    };
-    foot.appendChild(del);
-  }
-  const cancel = document.createElement('button');
-  cancel.type = 'button'; cancel.className = 'btn'; cancel.textContent = 'Cancelar';
-  cancel.onclick = close;
-  const save = document.createElement('button');
-  save.type = 'button'; save.className = 'btn primary'; save.textContent = 'Salvar';
-  save.onclick = () => {
-    if (!inName.value.trim()) { inName.focus(); return; }
-    h.title = inName.value.trim();
-    h.period = selP.value;
-    h.time = inTime.value;
-    h.days = [...activeDays].sort();
-    if (isNew) org.habits.good.push(h);
-    else {
-      const idx = org.habits.good.findIndex((x) => x.id === h.id);
-      if (idx >= 0) org.habits.good[idx] = h;
-    }
-    close(); onSave();
-  };
-  foot.append(cancel, save);
-  box.append(title, inName, row, wdLbl, wdRow, foot);
-  backdrop.appendChild(box);
-  document.body.appendChild(backdrop);
-  inName.focus();
-}
-
-function openRelapseModal(org, bh, onSave) {
-  habitsEditing = true;
-  const backdrop = document.createElement('div');
-  backdrop.className = 'modal-backdrop';
-  const box = document.createElement('div');
-  box.className = 'modal-box';
-  const close = () => { habitsEditing = false; backdrop.remove(); };
-  backdrop.onclick = (e) => { if (e.target === backdrop) close(); };
-
-  const h = document.createElement('h2');
-  h.textContent = `Registrar recaída — ${bh.title}`;
-  const sub = document.createElement('div');
-  sub.className = 'sub';
-  sub.textContent = 'Escolha a data e hora aproximada (útil se aconteceu ontem à noite):';
-
-  const inDt = document.createElement('input');
-  inDt.type = 'datetime-local';
-  inDt.className = 'inp';
-  inDt.value = nowLocalInputStr();
-
-  const inNote = document.createElement('input');
-  inNote.className = 'inp';
-  inNote.placeholder = 'Nota opcional (o que gatilhou?)';
-
-  const foot = document.createElement('div');
-  foot.className = 'modal-foot';
-  const cancel = document.createElement('button');
-  cancel.type = 'button'; cancel.className = 'btn'; cancel.textContent = 'Cancelar';
-  cancel.onclick = close;
-  const save = document.createElement('button');
-  save.type = 'button'; save.className = 'btn danger'; save.textContent = 'Confirmar registro';
-  save.onclick = () => {
-    const at = inDt.value || nowLocalInputStr();
-    const prevMs = Date.parse(at) - Date.parse(bh.lastRelapseAt || at);
-    if (prevMs > (bh.bestStreakMs || 0)) bh.bestStreakMs = prevMs;
-    bh.lastRelapseAt = at;
-    bh.history = bh.history || [];
-    bh.history.unshift({ at, note: inNote.value.trim() });
-    if (!bh.checkinLogs) bh.checkinLogs = {};
-    bh.checkinLogs[at.slice(0, 10)] = true;
-    close(); onSave();
-  };
-  foot.append(cancel, save);
-  box.append(h, sub, inDt, inNote, foot);
-  backdrop.appendChild(box);
-  document.body.appendChild(backdrop);
-}
-
-export function renderHabitos(container, ctx) {
-  const { org, saveOrg } = ctx;
-  const today = todayIso();
-  if (badTicker) { clearInterval(badTicker); badTicker = null; }
-  container.innerHTML = '';
-
-  const gHead = document.createElement('div');
-  gHead.className = 'sec-head';
-  gHead.innerHTML = '<div><h1>Bons Hábitos</h1><div class="sub">Toque nos últimos dias ou abra o calendário para ajustar dias esquecidos</div></div>';
-  const addG = document.createElement('button');
-  addG.className = 'btn primary';
-  addG.textContent = '+ Bom Hábito';
-  addG.onclick = () => openHabitModal(org, null, saveOrg);
-  gHead.appendChild(addG);
-  container.appendChild(gHead);
-
-  if (!org.habits.good.length) {
-    const emp = document.createElement('div');
-    emp.className = 'soon-box';
-    emp.style.marginBottom = '20px';
-    emp.innerHTML = '<div class="sub">Nenhum bom hábito criado ainda.</div>';
-    container.appendChild(emp);
-  } else {
-    org.habits.good.forEach((h) => {
-      const card = document.createElement('div');
-      card.className = 'hab-card';
-
-      const top = document.createElement('div');
-      top.className = 'hab-top';
-      const info = document.createElement('div');
-      const ttl = document.createElement('div');
-      ttl.className = 'hab-title';
-      ttl.textContent = h.title;
-
-      let scheduled = 0, completed = 0;
-      const daysSet = new Set(h.days || [0,1,2,3,4,5,6]);
-      for (let i = 0; i < 21; i++) {
-        const dIso = addDaysIso(today, -i);
-        if (h.createdAt && dIso < h.createdAt) continue;
-        if (daysSet.has(isoToWeekday(dIso))) {
-          scheduled++;
-          if (h.logs?.[dIso]) completed++;
-        }
-      }
-      const pct = scheduled ? Math.round((completed / scheduled) * 100) : 0;
-      const pLbl = { manha: 'Manhã', tarde: 'Tarde', noite: 'Noite', qualquer: 'Qualquer hora' }[h.period || 'qualquer'];
-      const sub = document.createElement('div');
-      sub.className = 'sub';
-      sub.textContent = `${pLbl}${h.time ? ' · ' + h.time : ''} · Consistência: ${completed}/${scheduled || 1} (${pct}%)`;
-      info.append(ttl, sub);
-
-      const btns = document.createElement('div');
-      btns.style.cssText = 'display:flex; gap:6px;';
-      const calBtn = document.createElement('button');
-      calBtn.className = 'btn mini' + (expandedHabitCalId === h.id ? ' on' : '');
-      calBtn.textContent = '📅';
-      calBtn.onclick = () => {
-        expandedHabitCalId = expandedHabitCalId === h.id ? null : h.id;
-        renderHabitos(container, ctx);
-      };
-      const edBtn = document.createElement('button');
-      edBtn.className = 'btn mini';
-      edBtn.textContent = 'Editar';
-      edBtn.onclick = () => openHabitModal(org, h, saveOrg);
-      btns.append(calBtn, edBtn);
-      top.append(info, btns);
-      card.appendChild(top);
-
-      const strip = document.createElement('div');
-      strip.className = 'hab-7days';
-      for (let i = 6; i >= 0; i--) {
-        const dIso = addDaysIso(today, -i);
-        const wd = WEEKDAYS_SHORT[isoToWeekday(dIso)];
-        const val = h.logs?.[dIso];
-        const cell = document.createElement('button');
-        cell.className = 'hab-day-btn' + (val === true ? ' done' : val === false ? ' miss' : '') + (i === 0 ? ' today' : '');
-        cell.innerHTML = `<span>${wd[0]}</span><b>${dIso.slice(8)}</b>`;
-        cell.onclick = () => {
-          if (!h.logs) h.logs = {};
-          if (h.logs[dIso] === true) h.logs[dIso] = false;
-          else if (h.logs[dIso] === false) delete h.logs[dIso];
-          else h.logs[dIso] = true;
-          saveOrg();
-        };
-        strip.appendChild(cell);
-      }
-      card.appendChild(strip);
-
-      if (expandedHabitCalId === h.id) {
-        const calBox = document.createElement('div');
-        calBox.className = 'hab-month-cal';
-        const cNav = document.createElement('div');
-        cNav.className = 'cal-nav';
-        const pB = document.createElement('button'); pB.className = 'btn mini'; pB.textContent = '‹';
-        pB.onclick = () => { habitCalCursor.m--; if (habitCalCursor.m < 0) { habitCalCursor.m = 11; habitCalCursor.y--; } renderHabitos(container, ctx); };
-        const lbl = document.createElement('strong'); lbl.textContent = `${MONTH_NAMES[habitCalCursor.m]} ${habitCalCursor.y}`;
-        const nB = document.createElement('button'); nB.className = 'btn mini'; nB.textContent = '›';
-        nB.onclick = () => { habitCalCursor.m++; if (habitCalCursor.m > 11) { habitCalCursor.m = 0; habitCalCursor.y++; } renderHabitos(container, ctx); };
-        cNav.append(pB, lbl, nB);
-        calBox.appendChild(cNav);
-
-        const g = document.createElement('div');
-        g.className = 'hab-cal-grid';
-        WEEKDAYS_SHORT.forEach((w) => { const x = document.createElement('div'); x.className = 'cal-wd'; x.textContent = w[0]; g.appendChild(x); });
-        const first = new Date(habitCalCursor.y, habitCalCursor.m, 1).getDay();
-        const totalD = new Date(habitCalCursor.y, habitCalCursor.m + 1, 0).getDate();
-        for (let i = 0; i < first; i++) g.appendChild(document.createElement('div'));
-        for (let d = 1; d <= totalD; d++) {
-          const dIso = `${habitCalCursor.y}-${String(habitCalCursor.m + 1).padStart(2, '0')}-${String(d).padStart(2, '0')}`;
-          const val = h.logs?.[dIso];
-          const b = document.createElement('button');
-          b.className = 'hab-cal-day' + (val === true ? ' done' : val === false ? ' miss' : '');
-          b.textContent = String(d);
-          b.disabled = dIso > today;
-          b.onclick = () => {
-            if (!h.logs) h.logs = {};
-            if (h.logs[dIso] === true) delete h.logs[dIso];
-            else h.logs[dIso] = true;
-            saveOrg();
-          };
-          g.appendChild(b);
-        }
-        calBox.appendChild(g);
-        card.appendChild(calBox);
-      }
-      container.appendChild(card);
-    });
-  }
-
-  const bHead = document.createElement('div');
-  bHead.className = 'sec-head';
-  bHead.style.marginTop = '28px';
-  bHead.innerHTML = '<div><h1>Maus Hábitos (para largar)</h1><div class="sub">Contagem em dias + horas limpas</div></div>';
-  const addB = document.createElement('button');
-  addB.className = 'btn';
-  addB.textContent = '+ Mau Hábito';
-  addB.onclick = () => {
-    const name = prompt('Qual mau hábito você quer largar?');
-    if (!name || !name.trim()) return;
-    org.habits.bad.push({
-      id: uid('bh'),
-      title: name.trim(),
-      createdAt: today,
-      lastRelapseAt: nowLocalInputStr(),
-      bestStreakMs: 0,
-      checkinLogs: {},
-      history: []
-    });
-    saveOrg();
-  };
-  bHead.appendChild(addB);
-  container.appendChild(bHead);
-
-  if (!org.habits.bad.length) {
-    const emp = document.createElement('div');
-    emp.className = 'soon-box';
-    emp.innerHTML = '<div class="sub">Nenhum mau hábito cadastrado.</div>';
-    container.appendChild(emp);
-  } else {
-    const liveNodes = [];
-    org.habits.bad.forEach((bh) => {
-      const card = document.createElement('div');
-      card.className = 'hab-card bad';
-
-      const top = document.createElement('div');
-      top.className = 'hab-top';
-      const info = document.createElement('div');
-      const ttl = document.createElement('div');
-      ttl.className = 'hab-title';
-      ttl.textContent = `🛡️ ${bh.title}`;
-
-      const timerEl = document.createElement('div');
-      timerEl.className = 'bad-timer';
-      const updateOne = () => {
-        const ms = Date.now() - Date.parse(bh.lastRelapseAt);
-        timerEl.textContent = `${formatDurationMs(ms)} sem praticar`;
-      };
-      updateOne();
-      liveNodes.push(updateOne);
-
-      const bestDays = Math.floor((bh.bestStreakMs || 0) / 86400000);
-      const sub = document.createElement('div');
-      sub.className = 'sub';
-      sub.textContent = `Melhor sequência: ${bestDays} dias · Recaídas registradas: ${(bh.history || []).length}`;
-      info.append(ttl, timerEl, sub);
-
-      const btns = document.createElement('div');
-      btns.style.cssText = 'display:flex; gap:6px; flex-wrap:wrap;';
-      const relBtn = document.createElement('button');
-      relBtn.className = 'btn mini danger';
-      relBtn.textContent = 'Registrar recaída';
-      relBtn.onclick = () => openRelapseModal(org, bh, saveOrg);
-
-      const delBtn = document.createElement('button');
-      delBtn.className = 'btn mini';
-      delBtn.textContent = '✕';
-      delBtn.onclick = () => {
-        if (!confirm(`Remover "${bh.title}"?`)) return;
-        org.habits.bad = org.habits.bad.filter((x) => x.id !== bh.id);
-        saveOrg();
-      };
-      btns.append(relBtn, delBtn);
-      top.append(info, btns);
-      card.appendChild(top);
-      container.appendChild(card);
-    });
-    badTicker = setInterval(() => liveNodes.forEach((fn) => fn()), 60000);
-  }
-}
-
-function openRoutineBlockModal(org, dayIdx, existing, defaultStart, onSave) {
-  habitsEditing = true;
-  const isNew = !existing;
-  const startDef = defaultStart || '08:00';
-  const endDef = minToTime(Math.min(23 * 60 + 59, timeToMin(startDef) + 60));
-
-  const blk = existing ? JSON.parse(JSON.stringify(existing)) : {
-    id: uid('rb'),
-    title: '',
-    start: startDef,
-    end: endDef,
-    kind: 'fixed',
-    color: LIST_COLORS[0]
-  };
-
-  const backdrop = document.createElement('div');
-  backdrop.className = 'modal-backdrop';
-  const box = document.createElement('div');
-  box.className = 'modal-box';
-  const close = () => { habitsEditing = false; backdrop.remove(); };
-  backdrop.onclick = (e) => { if (e.target === backdrop) close(); };
-
-  const h = document.createElement('h2');
-  h.textContent = `${isNew ? 'Novo Bloco' : 'Editar Bloco'} (${WEEKDAYS_FULL[dayIdx]})`;
+  const titleHead = document.createElement('h2');
+  titleHead.textContent = isNew ? 'Nova Tarefa' : 'Editar Tarefa';
 
   const inTitle = document.createElement('input');
   inTitle.className = 'inp';
-  inTitle.placeholder = 'Ex.: Aula UEM, Estudo, Treino, Igreja...';
-  inTitle.value = blk.title;
+  inTitle.placeholder = 'O que precisa ser feito?';
+  inTitle.value = t.title;
 
-  const rowT = document.createElement('div');
-  rowT.className = 'edit-row';
-  const inS = document.createElement('input'); inS.type = 'time'; inS.className = 'inp'; inS.value = blk.start;
-  const inE = document.createElement('input'); inE.type = 'time'; inE.className = 'inp'; inE.value = blk.end;
-  rowT.append(inS, inE);
+  const row1 = document.createElement('div');
+  row1.className = 'edit-row';
 
-  const selKind = document.createElement('select');
-  selKind.className = 'inp';
-  [['fixed', 'Compromisso fixo (Aula, Treino, Igreja)'], ['focus', 'Bloco de Estudo / Foco (para encaixar tarefas)']].forEach(([v, l]) => {
+  const selList = document.createElement('select');
+  selList.className = 'inp';
+  org.lists.forEach((l) => {
     const o = document.createElement('option');
-    o.value = v; o.textContent = l;
-    if (blk.kind === v) o.selected = true;
-    selKind.appendChild(o);
+    o.value = l.id; o.textContent = l.name;
+    if (l.id === t.listId) o.selected = true;
+    selList.appendChild(o);
   });
 
-  const colorRow = document.createElement('div');
-  colorRow.className = 'color-row';
-  LIST_COLORS.forEach((c) => {
-    const dot = document.createElement('button');
-    dot.type = 'button';
-    dot.className = 'color-dot' + (blk.color === c ? ' on' : '');
-    dot.style.background = c;
-    dot.onclick = () => {
-      blk.color = c;
-      colorRow.querySelectorAll('.color-dot').forEach((d) => d.classList.remove('on'));
-      dot.classList.add('on');
-    };
-    colorRow.appendChild(dot);
+  const selPrio = document.createElement('select');
+  selPrio.className = 'inp';
+  [[0, 'Prioridade: Nenhuma'], [1, '🟦 Baixa'], [2, '🟨 Média'], [3, '🟥 Alta']].forEach(([v, lbl]) => {
+    const o = document.createElement('option');
+    o.value = v; o.textContent = lbl;
+    if (Number(t.priority) === v) o.selected = true;
+    selPrio.appendChild(o);
   });
+  row1.append(selList, selPrio);
+
+  const row2 = document.createElement('div');
+  row2.className = 'edit-row';
+  const inDate = document.createElement('input');
+  inDate.type = 'date'; inDate.className = 'inp'; inDate.value = t.dueDate || '';
+  const inTime = document.createElement('input');
+  inTime.type = 'time'; inTime.className = 'inp'; inTime.value = t.dueTime || '';
+  row2.append(inDate, inTime);
+
+  const quickDates = document.createElement('div');
+  quickDates.className = 'quick-chips';
+  [['Hoje', todayIso()], ['Amanhã', addDaysIso(todayIso(), 1)], ['Sem data', '']].forEach(([lbl, val]) => {
+    const b = document.createElement('button');
+    b.type = 'button'; b.className = 'btn mini'; b.textContent = lbl;
+    b.onclick = () => { inDate.value = val; };
+    quickDates.appendChild(b);
+  });
+
+  const selRep = document.createElement('select');
+  selRep.className = 'inp';
+  [
+    ['none', 'Repetição: Não repetir'],
+    ['daily', 'Todo dia'],
+    ['weekdays', 'Segunda a Sexta'],
+    ['weekly', 'Toda semana'],
+    ['monthly', 'Todo mês']
+  ].forEach(([v, lbl]) => {
+    const o = document.createElement('option');
+    o.value = v; o.textContent = lbl;
+    if ((t.repeat || 'none') === v) o.selected = true;
+    selRep.appendChild(o);
+  });
+
+  const subWrap = document.createElement('div');
+  subWrap.className = 'subtask-editor';
+  const subTitle = document.createElement('div');
+  subTitle.className = 'sub';
+  subTitle.textContent = 'Subtarefas (passos menores):';
+  const subList = document.createElement('div');
+  subList.className = 'subtask-list';
+
+  const renderSubs = () => {
+    subList.innerHTML = '';
+    (t.subtasks || []).forEach((s, idx) => {
+      const r = document.createElement('div');
+      r.className = 'subtask-row';
+      const cb = document.createElement('input');
+      cb.type = 'checkbox'; cb.checked = !!s.done;
+      cb.onchange = () => { s.done = cb.checked; };
+      const inp = document.createElement('input');
+      inp.className = 'inp'; inp.value = s.title;
+      inp.onchange = () => { s.title = inp.value; };
+      const del = document.createElement('button');
+      del.type = 'button'; del.className = 'btn mini danger'; del.textContent = '✕';
+      del.onclick = () => { t.subtasks.splice(idx, 1); renderSubs(); };
+      r.append(cb, inp, del);
+      subList.appendChild(r);
+    });
+  };
+  renderSubs();
+
+  const addSubRow = document.createElement('div');
+  addSubRow.className = 'subtask-add';
+  const inSub = document.createElement('input');
+  inSub.className = 'inp'; inSub.placeholder = 'Adicionar passo...';
+  const addSubBtn = document.createElement('button');
+  addSubBtn.type = 'button'; addSubBtn.className = 'btn'; addSubBtn.textContent = '+';
+  const pushSub = () => {
+    const v = inSub.value.trim();
+    if (!v) return;
+    t.subtasks.push({ id: uid('s'), title: v, done: false });
+    inSub.value = '';
+    renderSubs();
+  };
+  addSubBtn.onclick = pushSub;
+  inSub.onkeydown = (e) => { if (e.key === 'Enter') { e.preventDefault(); pushSub(); } };
+  addSubRow.append(inSub, addSubBtn);
+  subWrap.append(subTitle, subList, addSubRow);
 
   const foot = document.createElement('div');
   foot.className = 'modal-foot';
+
   if (!isNew) {
-    const del = document.createElement('button');
-    del.type = 'button'; del.className = 'btn danger'; del.textContent = 'Excluir';
-    del.onclick = () => {
-      const arr = org.routine.weekly[String(dayIdx)] || [];
-      org.routine.weekly[String(dayIdx)] = arr.filter((x) => x.id !== blk.id);
+    const delBtn = document.createElement('button');
+    delBtn.type = 'button'; delBtn.className = 'btn danger'; delBtn.textContent = 'Excluir';
+    delBtn.onclick = () => {
+      org.tasks = org.tasks.filter((x) => x.id !== t.id);
       close(); onSave();
     };
-    foot.appendChild(del);
+    foot.appendChild(delBtn);
   }
-  const cancel = document.createElement('button');
-  cancel.type = 'button'; cancel.className = 'btn'; cancel.textContent = 'Cancelar';
-  cancel.onclick = close;
-  const save = document.createElement('button');
-  save.type = 'button'; save.className = 'btn primary'; save.textContent = 'Salvar';
-  save.onclick = () => {
-    if (!inTitle.value.trim()) { inTitle.focus(); return; }
-    if (timeToMin(inE.value) <= timeToMin(inS.value)) {
-      alert('O horário final precisa ser maior que o inicial.');
-      return;
-    }
-    blk.title = inTitle.value.trim();
-    blk.start = inS.value;
-    blk.end = inE.value;
-    blk.kind = selKind.value;
 
-    const key = String(dayIdx);
-    if (!org.routine.weekly[key]) org.routine.weekly[key] = [];
-    if (isNew) org.routine.weekly[key].push(blk);
+  const cancelBtn = document.createElement('button');
+  cancelBtn.type = 'button'; cancelBtn.className = 'btn'; cancelBtn.textContent = 'Cancelar';
+  cancelBtn.onclick = close;
+
+  const saveBtn = document.createElement('button');
+  saveBtn.type = 'button'; saveBtn.className = 'btn primary'; saveBtn.textContent = 'Salvar';
+  saveBtn.onclick = () => {
+    const title = inTitle.value.trim();
+    if (!title) { inTitle.focus(); return; }
+    t.title = title;
+    t.listId = selList.value;
+    t.priority = Number(selPrio.value);
+    t.dueDate = inDate.value;
+    t.dueTime = inTime.value;
+    t.repeat = selRep.value;
+
+    if (isNew) org.tasks.unshift(t);
     else {
-      const idx = org.routine.weekly[key].findIndex((x) => x.id === blk.id);
-      if (idx >= 0) org.routine.weekly[key][idx] = blk;
+      const idx = org.tasks.findIndex((x) => x.id === t.id);
+      if (idx >= 0) org.tasks[idx] = t;
     }
     close(); onSave();
   };
-  foot.append(cancel, save);
-  box.append(h, inTitle, rowT, selKind, colorRow, foot);
+
+  foot.append(cancelBtn, saveBtn);
+  box.append(titleHead, inTitle, row1, row2, quickDates, selRep, subWrap, foot);
   backdrop.appendChild(box);
   document.body.appendChild(backdrop);
   inTitle.focus();
 }
 
-export function renderRotina(container, ctx) {
-  const { org, saveOrg } = ctx;
-  container.innerHTML = '';
+function openSlotPicker(org, task, iso, onSave) {
+  modalOpen = true;
+  const blocks = getDayRoutineBlocks(org, iso);
+  const backdrop = document.createElement('div');
+  backdrop.className = 'modal-backdrop';
+  const box = document.createElement('div');
+  box.className = 'modal-box';
+  const close = () => { modalOpen = false; backdrop.remove(); };
+  backdrop.onclick = (e) => { if (e.target === backdrop) close(); };
 
-  const top = document.createElement('div');
-  top.className = 'mod-top';
-  top.innerHTML = '<div><h1>Rotina Semanal</h1><div class="sub">Grade padrão por dia (altura proporcional à duração)</div></div>';
+  const h = document.createElement('h2');
+  h.textContent = `Encaixar "${task.title}"`;
+  const sub = document.createElement('p');
+  sub.className = 'sub';
+  sub.textContent = 'Escolha o bloco da sua rotina de hoje:';
+  box.append(h, sub);
 
-  const btns = document.createElement('div');
-  btns.style.cssText = 'display:flex; gap:6px; flex-wrap:wrap;';
+  if (!blocks.length) {
+    const p = document.createElement('p');
+    p.className = 'sub';
+    p.style.margin = '12px 0';
+    p.textContent = 'Você ainda não cadastrou blocos na rotina para este dia da semana. Vá na aba 🗓️ Rotina para montar!';
+    box.appendChild(p);
+  } else {
+    const list = document.createElement('div');
+    list.className = 'slot-pick-list';
+    blocks.forEach((b) => {
+      const btn = document.createElement('button');
+      btn.className = 'slot-pick-btn';
+      const tm = document.createElement('span');
+      tm.className = 'slot-tm';
+      tm.textContent = `${b.start}–${b.end}`;
+      const nm = document.createElement('span');
+      nm.textContent = b.title + (b.kind === 'focus' ? ' (Foco)' : '');
+      btn.append(tm, nm);
+      btn.onclick = () => {
+        if (!org.routine.slots[iso]) org.routine.slots[iso] = {};
+        Object.keys(org.routine.slots[iso]).forEach((bid) => {
+          org.routine.slots[iso][bid] = org.routine.slots[iso][bid].filter((id) => id !== task.id);
+        });
+        if (!org.routine.slots[iso][b.id]) org.routine.slots[iso][b.id] = [];
+        org.routine.slots[iso][b.id].push(task.id);
+        close(); onSave();
+      };
+      list.appendChild(btn);
+    });
+    box.appendChild(list);
+  }
 
-  const addBtn = document.createElement('button');
-  addBtn.className = 'btn primary';
-  addBtn.textContent = '+ Bloco';
-  addBtn.onclick = () => openRoutineBlockModal(org, routineSelectedDay, null, '08:00', saveOrg);
+  const cancel = document.createElement('button');
+  cancel.className = 'btn full';
+  cancel.textContent = 'Fechar';
+  cancel.onclick = close;
+  box.appendChild(cancel);
+  backdrop.appendChild(box);
+  document.body.appendChild(backdrop);
+}
 
-  const copyBtn = document.createElement('button');
-  copyBtn.className = 'btn';
-  copyBtn.textContent = '📋 Copiar dia';
-  copyBtn.onclick = () => {
-    const dest = prompt(`Copiar blocos de ${WEEKDAYS_FULL[routineSelectedDay]} para qual dia?\nDigite: 0=Dom, 1=Seg, 2=Ter, 3=Qua, 4=Qui, 5=Sex, 6=Sáb`);
-    if (dest === null || dest === '') return;
-    const dIdx = Number(dest);
-    if (Number.isNaN(dIdx) || dIdx < 0 || dIdx > 6) { alert('Número inválido.'); return; }
-    const src = org.routine.weekly[String(routineSelectedDay)] || [];
-    org.routine.weekly[String(dIdx)] = src.map((b) => ({ ...b, id: uid('rb') }));
-    routineSelectedDay = dIdx;
-    saveOrg();
+function makeTaskRow(org, task, opts, ctx) {
+  const { onSave, onStartPomodoro, showSlotBtn, slotBlockId, iso } = opts;
+  const list = getList(org, task.listId);
+  const row = document.createElement('div');
+  row.className = 'task-row' + (task.done ? ' done' : '');
+  if (task.priority > 0) row.style.borderLeft = `4px solid ${priorityColor(task.priority)}`;
+
+  const cb = document.createElement('input');
+  cb.type = 'checkbox';
+  cb.checked = !!task.done;
+  cb.onchange = () => {
+    if (cb.checked) {
+      const msg = completeTaskObj(org, task, todayIso());
+      if (msg && ctx?.toast) ctx.toast(msg);
+    } else {
+      task.done = false;
+      task.doneAt = null;
+    }
+    onSave();
   };
 
-  const toggleWeekBtn = document.createElement('button');
-  toggleWeekBtn.className = 'btn mobile-only' + (routineMobileWeek ? ' on' : '');
-  toggleWeekBtn.textContent = routineMobileWeek ? '1 Dia' : 'Semana';
-  toggleWeekBtn.onclick = () => { routineMobileWeek = !routineMobileWeek; renderRotina(container, ctx); };
+  const body = document.createElement('div');
+  body.className = 'task-body';
+  body.onclick = () => openTaskModal(org, { task }, onSave);
 
-  btns.append(addBtn, copyBtn, toggleWeekBtn);
-  top.appendChild(btns);
-  container.appendChild(top);
+  const titleEl = document.createElement('div');
+  titleEl.className = 'task-title';
+  titleEl.textContent = task.title;
 
-  if (!routineMobileWeek) {
-    const dayTabs = document.createElement('div');
-    dayTabs.className = 'wd-tabs mobile-only';
-    WEEKDAYS_SHORT.forEach((lbl, idx) => {
-      const b = document.createElement('button');
-      b.className = 'tab' + (routineSelectedDay === idx ? ' active' : '');
-      b.textContent = lbl;
-      b.onclick = () => { routineSelectedDay = idx; renderRotina(container, ctx); };
-      dayTabs.appendChild(b);
-    });
-    container.appendChild(dayTabs);
+  const meta = document.createElement('div');
+  meta.className = 'task-meta';
+
+  const pill = document.createElement('span');
+  pill.className = 'list-pill';
+  pill.style.background = list.color + '22';
+  pill.style.color = list.color;
+  pill.textContent = list.name;
+  meta.appendChild(pill);
+
+  if (task.dueDate) {
+    const dtSpan = document.createElement('span');
+    dtSpan.className = task.dueDate < todayIso() && !task.done ? 'overdue-txt' : '';
+    dtSpan.textContent = formatIsoBr(task.dueDate) + (task.dueTime ? ` ${task.dueTime}` : '');
+    meta.appendChild(dtSpan);
+  }
+  if (task.repeat && task.repeat !== 'none') {
+    const rp = document.createElement('span');
+    rp.textContent = '🔁';
+    meta.appendChild(rp);
+  }
+  if (task.subtasks?.length) {
+    const doneS = task.subtasks.filter((s) => s.done).length;
+    const sb = document.createElement('span');
+    sb.textContent = `☑ ${doneS}/${task.subtasks.length}`;
+    meta.appendChild(sb);
   }
 
-  let minHour = 6, maxHour = 23;
-  Object.values(org.routine.weekly).flat().forEach((b) => {
-    minHour = Math.min(minHour, Math.floor(timeToMin(b.start) / 60));
-    maxHour = Math.max(maxHour, Math.ceil(timeToMin(b.end) / 60));
+  body.append(titleEl, meta);
+
+  const actions = document.createElement('div');
+  actions.className = 'task-actions';
+
+  if (showSlotBtn && !task.done) {
+    const slotBtn = document.createElement('button');
+    slotBtn.className = 'btn mini';
+    slotBtn.title = 'Encaixar na rotina de hoje';
+    slotBtn.textContent = '📌';
+    slotBtn.onclick = () => openSlotPicker(org, task, iso || todayIso(), onSave);
+    actions.appendChild(slotBtn);
+  }
+
+  if (slotBlockId) {
+    const unslotBtn = document.createElement('button');
+    unslotBtn.className = 'btn mini';
+    unslotBtn.title = 'Tirar do horário';
+    unslotBtn.textContent = '✕';
+    unslotBtn.onclick = () => {
+      const arr = org.routine.slots?.[iso]?.[slotBlockId] || [];
+      org.routine.slots[iso][slotBlockId] = arr.filter((id) => id !== task.id);
+      onSave();
+    };
+    actions.appendChild(unslotBtn);
+  }
+
+  if (!task.done && onStartPomodoro) {
+    const pBtn = document.createElement('button');
+    pBtn.className = 'btn mini';
+    pBtn.title = 'Iniciar Pomodoro nesta tarefa';
+    pBtn.textContent = '▶';
+    pBtn.onclick = () => onStartPomodoro(task);
+    actions.appendChild(pBtn);
+  }
+
+  row.append(cb, body, actions);
+  return row;
+}
+
+export function renderHoje(container, ctx) {
+  const { org, biblia, saveOrg, saveBiblia, startPomodoro, toast } = ctx;
+  const today = todayIso();
+  const yesterday = addDaysIso(today, -1);
+  const yWd = isoToWeekday(yesterday);
+  const tWd = isoToWeekday(today);
+  const nowTime = nowHHMM();
+
+  container.innerHTML = '';
+
+  const overdueTasks = org.tasks.filter((t) => !t.done && t.dueDate && t.dueDate < today);
+  const yGoodHabits = org.habits.good.filter((h) => {
+    if (h.createdAt && h.createdAt > yesterday) return false;
+    const days = Array.isArray(h.days) && h.days.length ? h.days : [0,1,2,3,4,5,6];
+    if (!days.includes(yWd)) return false;
+    return h.logs?.[yesterday] === undefined;
   });
-  const PX_PER_MIN = 0.72;
-  const totalHeight = (maxHour - minHour) * 60 * PX_PER_MIN;
+  const yBible = getBibleInfoForDate(biblia, yesterday);
+  const showYBible = yBible && !yBible.done && !org.bibleConfig.dismissedYesterday?.[yesterday];
+  const yBadHabits = org.habits.bad.filter((bh) => {
+    const startDate = (bh.createdAt || bh.lastRelapseAt || today).slice(0, 10);
+    return startDate <= yesterday && !bh.checkinLogs?.[yesterday];
+  });
 
-  const isDesktop = window.innerWidth >= 740;
-  const colsToShow = (isDesktop || routineMobileWeek) ? [0, 1, 2, 3, 4, 5, 6] : [routineSelectedDay];
+  if (overdueTasks.length || yGoodHabits.length || showYBible || yBadHabits.length) {
+    const box = document.createElement('section');
+    box.className = 'checkin-box';
 
-  const scroller = document.createElement('div');
-  scroller.className = 'routine-scroll';
+    const head = document.createElement('div');
+    head.className = 'checkin-head';
+    const hTitle = document.createElement('strong');
+    hTitle.textContent = 'Pendências de ontem / atrasadas';
+    head.appendChild(hTitle);
 
-  const grid = document.createElement('div');
-  grid.className = 'routine-grid' + (colsToShow.length === 1 ? ' single' : '');
+    if (overdueTasks.length > 1) {
+      const mvAll = document.createElement('button');
+      mvAll.className = 'btn mini';
+      mvAll.textContent = 'Mover tarefas para hoje';
+      mvAll.onclick = () => {
+        overdueTasks.forEach((t) => { t.dueDate = today; });
+        saveOrg();
+      };
+      head.appendChild(mvAll);
+    }
+    box.appendChild(head);
 
-  const timeCol = document.createElement('div');
-  timeCol.className = 'routine-times';
-  const thHead = document.createElement('div');
-  thHead.className = 'routine-col-head';
-  timeCol.appendChild(thHead);
-  const thBody = document.createElement('div');
-  thBody.className = 'routine-times-body';
-  thBody.style.height = `${totalHeight}px`;
-  for (let h = minHour; h <= maxHour; h++) {
-    const mark = document.createElement('div');
-    mark.className = 'time-mark';
-    mark.style.top = `${(h - minHour) * 60 * PX_PER_MIN}px`;
-    mark.textContent = `${String(h).padStart(2, '0')}:00`;
-    thBody.appendChild(mark);
-  }
-  timeCol.appendChild(thBody);
-  grid.appendChild(timeCol);
+    overdueTasks.forEach((t) => {
+      const r = document.createElement('div');
+      r.className = 'checkin-row';
+      const lbl = document.createElement('span');
+      lbl.textContent = `${t.title} (${formatIsoBr(t.dueDate)})`;
+      const btns = document.createElement('div');
+      btns.className = 'checkin-btns';
+      const bDone = document.createElement('button');
+      bDone.className = 'btn mini'; bDone.textContent = '✓ Fiz';
+      bDone.onclick = () => {
+        const msg = completeTaskObj(org, t, yesterday);
+        if (msg) toast(msg);
+        saveOrg();
+      };
+      const bMove = document.createElement('button');
+      bMove.className = 'btn mini primary'; bMove.textContent = '→ Hoje';
+      bMove.onclick = () => { t.dueDate = today; saveOrg(); };
+      btns.append(bDone, bMove);
+      r.append(lbl, btns);
+      box.appendChild(r);
+    });
 
-  colsToShow.forEach((dIdx) => {
-    const col = document.createElement('div');
-    col.className = 'routine-col';
-    const head = document.createElement('button');
-    head.className = 'routine-col-head' + (dIdx === new Date().getDay() ? ' today' : '');
-    head.textContent = WEEKDAYS_SHORT[dIdx];
-    head.onclick = () => { routineSelectedDay = dIdx; openRoutineBlockModal(org, dIdx, null, '08:00', saveOrg); };
-
-    const body = document.createElement('div');
-    body.className = 'routine-col-body';
-    body.style.height = `${totalHeight}px`;
-
-    for (let h = minHour; h < maxHour; h++) {
-      const line = document.createElement('div');
-      line.className = 'hour-slot';
-      line.style.top = `${(h - minHour) * 60 * PX_PER_MIN}px`;
-      line.style.height = `${60 * PX_PER_MIN}px`;
-      line.onclick = () => openRoutineBlockModal(org, dIdx, null, `${String(h).padStart(2, '0')}:00`, saveOrg);
-      body.appendChild(line);
+    if (showYBible) {
+      const r = document.createElement('div');
+      r.className = 'checkin-row';
+      const lbl = document.createElement('span');
+      lbl.textContent = `📖 Bíblia de ontem (${yBible.desc}) — você leu?`;
+      const btns = document.createElement('div');
+      btns.className = 'checkin-btns';
+      const bY = document.createElement('button');
+      bY.className = 'btn mini primary'; bY.textContent = '✓ Sim';
+      bY.onclick = () => saveBiblia(toggleBibleDayInData(biblia, yBible.planId, yBible.d, true));
+      const bN = document.createElement('button');
+      bN.className = 'btn mini'; bN.textContent = '✗ Não';
+      bN.onclick = () => { org.bibleConfig.dismissedYesterday[yesterday] = true; saveOrg(); };
+      btns.append(bY, bN);
+      r.append(lbl, btns);
+      box.appendChild(r);
     }
 
-    const blocks = org.routine.weekly[String(dIdx)] || [];
-    blocks.forEach((b) => {
-      const sMin = timeToMin(b.start);
-      const eMin = timeToMin(b.end);
-      const topPx = (sMin - minHour * 60) * PX_PER_MIN;
-      const hPx = Math.max(20, (eMin - sMin) * PX_PER_MIN);
-
-      const el = document.createElement('button');
-      el.className = 'r-block' + (b.kind === 'focus' ? ' focus' : '');
-      el.style.top = `${topPx}px`;
-      el.style.height = `${hPx}px`;
-      el.style.background = (b.color || '#8a5a3f') + '26';
-      el.style.borderLeft = `3px solid ${b.color || '#8a5a3f'}`;
-
-      const t1 = document.createElement('div');
-      t1.className = 'r-block-title';
-      t1.textContent = b.title;
-      const t2 = document.createElement('div');
-      t2.className = 'r-block-time';
-      t2.textContent = `${b.start}–${b.end}`;
-      el.append(t1, t2);
-      el.onclick = (e) => { e.stopPropagation(); openRoutineBlockModal(org, dIdx, b, null, saveOrg); };
-      body.appendChild(el);
+    yGoodHabits.forEach((h) => {
+      const r = document.createElement('div');
+      r.className = 'checkin-row';
+      const lbl = document.createElement('span');
+      lbl.textContent = `🎯 "${h.title}" ontem — você fez?`;
+      const btns = document.createElement('div');
+      btns.className = 'checkin-btns';
+      const bY = document.createElement('button');
+      bY.className = 'btn mini primary'; bY.textContent = '✓ Sim';
+      bY.onclick = () => { if (!h.logs) h.logs = {}; h.logs[yesterday] = true; saveOrg(); };
+      const bN = document.createElement('button');
+      bN.className = 'btn mini'; bN.textContent = '✗ Não';
+      bN.onclick = () => { if (!h.logs) h.logs = {}; h.logs[yesterday] = false; saveOrg(); };
+      btns.append(bY, bN);
+      r.append(lbl, btns);
+      box.appendChild(r);
     });
 
-    col.append(head, body);
-    grid.appendChild(col);
+    yBadHabits.forEach((bh) => {
+      const r = document.createElement('div');
+      r.className = 'checkin-row';
+      const lbl = document.createElement('span');
+      lbl.textContent = `🛡️ Ontem: manteve longe de "${bh.title}"?`;
+      const btns = document.createElement('div');
+      btns.className = 'checkin-btns';
+      const bY = document.createElement('button');
+      bY.className = 'btn mini primary'; bY.textContent = '✓ Sim';
+      bY.onclick = () => { if (!bh.checkinLogs) bh.checkinLogs = {}; bh.checkinLogs[yesterday] = true; saveOrg(); };
+      const bN = document.createElement('button');
+      bN.className = 'btn mini danger'; bN.textContent = 'Recaída';
+      bN.onclick = () => {
+        if (!bh.checkinLogs) bh.checkinLogs = {};
+        bh.checkinLogs[yesterday] = true;
+        const dtStr = `${yesterday}T22:00`;
+        const prevMs = Date.parse(dtStr) - Date.parse(bh.lastRelapseAt || dtStr);
+        if (prevMs > (bh.bestStreakMs || 0)) bh.bestStreakMs = prevMs;
+        bh.lastRelapseAt = dtStr;
+        bh.history = bh.history || [];
+        bh.history.unshift({ at: dtStr, note: 'Check-in de ontem' });
+        saveOrg();
+      };
+      btns.append(bY, bN);
+      r.append(lbl, btns);
+      box.appendChild(r);
+    });
+
+    container.appendChild(box);
+  }
+
+  const quickBar = document.createElement('div');
+  quickBar.className = 'hoje-quick';
+  const qInp = document.createElement('input');
+  qInp.className = 'inp';
+  qInp.placeholder = '+ Adicionar tarefa para hoje...';
+  const qBtn = document.createElement('button');
+  qBtn.className = 'btn primary';
+  qBtn.textContent = '+';
+  const addQuick = () => {
+    const v = qInp.value.trim();
+    if (!v) return;
+    org.tasks.unshift({
+      id: uid('t'), title: v, listId: 'pessoal', dueDate: today, dueTime: '',
+      priority: 0, repeat: 'none', subtasks: [], done: false, origin: 'manual', subjectId: ''
+    });
+    qInp.value = '';
+    saveOrg();
+  };
+  qBtn.onclick = addQuick;
+  qInp.onkeydown = (e) => { if (e.key === 'Enter') addQuick(); };
+
+  const adjBtn = document.createElement('button');
+  adjBtn.className = 'btn' + (editTodayRoutine ? ' on' : '');
+  adjBtn.textContent = editTodayRoutine ? 'Concluir' : '⚙️ Rotina hoje';
+  adjBtn.onclick = () => { editTodayRoutine = !editTodayRoutine; renderHoje(container, ctx); };
+
+  quickBar.append(qInp, qBtn, adjBtn);
+  container.appendChild(quickBar);
+
+  const blocks = getDayRoutineBlocks(org, today);
+  if (editTodayRoutine) {
+    const ed = document.createElement('div');
+    ed.className = 'bib-panel';
+    const note = document.createElement('div');
+    note.className = 'sub';
+    note.style.marginBottom = '8px';
+    note.textContent = 'Ajustes aqui valem somente para hoje (não alteram o padrão da semana).';
+    ed.appendChild(note);
+
+    const ensureOverride = () => {
+      if (!Array.isArray(org.routine.overrides[today])) {
+        org.routine.overrides[today] = JSON.parse(JSON.stringify(blocks));
+      }
+      return org.routine.overrides[today];
+    };
+
+    const listEl = document.createElement('div');
+    listEl.className = 'edit-form';
+    blocks.forEach((b, idx) => {
+      const r = document.createElement('div');
+      r.className = 'routine-ed-row';
+      const tIn = document.createElement('input');
+      tIn.className = 'inp'; tIn.value = b.title; tIn.style.flex = '1';
+      tIn.onchange = () => { ensureOverride()[idx].title = tIn.value; saveOrg(); };
+      const sIn = document.createElement('input');
+      sIn.type = 'time'; sIn.className = 'inp'; sIn.value = b.start; sIn.style.width = '98px';
+      sIn.onchange = () => { ensureOverride()[idx].start = sIn.value; saveOrg(); };
+      const eIn = document.createElement('input');
+      eIn.type = 'time'; eIn.className = 'inp'; eIn.value = b.end; eIn.style.width = '98px';
+      eIn.onchange = () => { ensureOverride()[idx].end = eIn.value; saveOrg(); };
+      const del = document.createElement('button');
+      del.className = 'btn mini danger'; del.textContent = '✕';
+      del.onclick = () => { ensureOverride().splice(idx, 1); saveOrg(); };
+      r.append(tIn, sIn, eIn, del);
+      listEl.appendChild(r);
+    });
+
+    const rowTools = document.createElement('div');
+    rowTools.style.cssText = 'display:flex; gap:8px; margin-top:8px; flex-wrap:wrap;';
+    const addB = document.createElement('button');
+    addB.className = 'btn'; addB.textContent = '+ Bloco hoje';
+    addB.onclick = () => {
+      ensureOverride().push({ id: uid('rb'), title: 'Estudo livre', start: '14:00', end: '16:00', kind: 'focus', color: '#8a5a3f' });
+      saveOrg();
+    };
+    const resetB = document.createElement('button');
+    resetB.className = 'btn'; resetB.textContent = 'Restaurar padrão da semana';
+    resetB.onclick = () => { delete org.routine.overrides[today]; saveOrg(); };
+    rowTools.append(addB, resetB);
+
+    ed.append(listEl, rowTools);
+    container.appendChild(ed);
+  }
+
+  const todayTasks = org.tasks.filter((t) => t.dueDate === today);
+  const slottedIds = new Set();
+  const todaySlots = org.routine.slots?.[today] || {};
+  blocks.forEach((b) => (todaySlots[b.id] || []).forEach((tid) => slottedIds.add(tid)));
+  const unslottedTasks = todayTasks.filter((t) => !slottedIds.has(t.id));
+
+  const todayHabits = org.habits.good.filter((h) => {
+    const days = Array.isArray(h.days) && h.days.length ? h.days : [0,1,2,3,4,5,6];
+    return days.includes(tWd);
   });
 
-  scroller.appendChild(grid);
-  container.appendChild(scroller);
+  const bibleToday = getBibleInfoForDate(biblia, today);
+  const biblePeriod = org.bibleConfig.period || 'noite';
+  const getPeriodOfHour = (hhmm) => {
+    const m = timeToMin(hhmm);
+    if (m < 720) return 'manha';
+    if (m < 1080) return 'tarde';
+    return 'noite';
+  };
+
+  const renderHabitPill = (h) => {
+    const done = !!h.logs?.[today];
+    const lbl = document.createElement('label');
+    lbl.className = 'habit-pill' + (done ? ' done' : '');
+    const cb = document.createElement('input');
+    cb.type = 'checkbox'; cb.checked = done;
+    cb.onchange = () => {
+      if (!h.logs) h.logs = {};
+      if (cb.checked) h.logs[today] = true;
+      else delete h.logs[today];
+      saveOrg();
+    };
+    const txt = document.createElement('span');
+    txt.textContent = (h.time ? `${h.time} · ` : '') + h.title;
+    lbl.append(cb, txt);
+    return lbl;
+  };
+
+  const renderBibleItem = () => {
+    if (!bibleToday) return null;
+    const row = document.createElement('div');
+    row.className = 'bible-today-card' + (bibleToday.done ? ' done' : '');
+    const cb = document.createElement('input');
+    cb.type = 'checkbox'; cb.checked = bibleToday.done;
+    cb.onchange = () => saveBiblia(toggleBibleDayInData(biblia, bibleToday.planId, bibleToday.d, cb.checked));
+
+    const info = document.createElement('div');
+    info.style.flex = '1';
+    const t1 = document.createElement('div');
+    t1.className = 'task-title';
+    t1.textContent = `📖 Bíblia: ${bibleToday.desc}`;
+    const t2 = document.createElement('div');
+    t2.className = 'sub';
+    t2.textContent = `${bibleToday.planTitle.split('—')[0].trim()} · Dia ${bibleToday.d}`;
+    info.append(t1, t2);
+
+    const selP = document.createElement('select');
+    selP.className = 'mini-sel';
+    [['manha', 'Manhã'], ['tarde', 'Tarde'], ['noite', 'Noite'], ['qualquer', 'Solto']].forEach(([v, l]) => {
+      const o = document.createElement('option');
+      o.value = v; o.textContent = l;
+      if (biblePeriod === v) o.selected = true;
+      selP.appendChild(o);
+    });
+    selP.onchange = () => { org.bibleConfig.period = selP.value; saveOrg(); };
+
+    row.append(cb, info, selP);
+    return row;
+  };
+
+  const timelineSec = document.createElement('section');
+  timelineSec.className = 'hoje-section';
+  const tlTitle = document.createElement('div');
+  tlTitle.className = 'sec-title';
+  tlTitle.textContent = 'Linha do dia';
+  timelineSec.appendChild(tlTitle);
+
+  const periods = [
+    { key: 'manha', label: '🌅 Manhã' },
+    { key: 'tarde', label: '☀️ Tarde' },
+    { key: 'noite', label: '🌙 Noite' }
+  ];
+
+  let anyTimelineContent = false;
+  periods.forEach((per) => {
+    const pBlocks = blocks.filter((b) => getPeriodOfHour(b.start) === per.key);
+    const pHabits = todayHabits.filter((h) => (h.period || 'qualquer') === per.key);
+    const hasBible = bibleToday && biblePeriod === per.key;
+
+    if (!pBlocks.length && !pHabits.length && !hasBible) return;
+    anyTimelineContent = true;
+
+    const pWrap = document.createElement('div');
+    pWrap.className = 'period-group';
+    const pHead = document.createElement('div');
+    pHead.className = 'period-label';
+    pHead.textContent = per.label;
+    pWrap.appendChild(pHead);
+
+    if (pHabits.length) {
+      const hStrip = document.createElement('div');
+      hStrip.className = 'habit-strip';
+      pHabits.forEach((h) => hStrip.appendChild(renderHabitPill(h)));
+      pWrap.appendChild(hStrip);
+    }
+
+    pBlocks.forEach((b, idx) => {
+      if (idx > 0) {
+        const gap = timeToMin(b.start) - timeToMin(pBlocks[idx - 1].end);
+        if (gap >= 30) {
+          const free = document.createElement('div');
+          free.className = 'free-slot';
+          free.textContent = `${pBlocks[idx - 1].end} – ${b.start} · Horário livre (${Math.floor(gap / 60)}h${gap % 60 ? gap % 60 + 'm' : ''})`;
+          pWrap.appendChild(free);
+        }
+      }
+
+      const isNow = nowTime >= b.start && nowTime < b.end;
+      const bCard = document.createElement('div');
+      bCard.className = 'tl-block' + (isNow ? ' now' : '');
+      bCard.style.borderLeftColor = b.color || 'var(--accent)';
+
+      const bTop = document.createElement('div');
+      bTop.className = 'tl-block-head';
+      const tm = document.createElement('span');
+      tm.className = 'tl-time';
+      tm.textContent = `${b.start} – ${b.end}`;
+      const nm = document.createElement('span');
+      nm.className = 'tl-name';
+      nm.textContent = b.title;
+      bTop.append(tm, nm);
+      if (isNow) {
+        const nowBadge = document.createElement('span');
+        nowBadge.className = 'now-pill';
+        nowBadge.textContent = 'AGORA';
+        bTop.appendChild(nowBadge);
+      }
+      bCard.appendChild(bTop);
+
+      const slotTaskIds = todaySlots[b.id] || [];
+      const slotTasks = slotTaskIds.map((id) => org.tasks.find((t) => t.id === id)).filter(Boolean);
+      if (slotTasks.length) {
+        const listEl = document.createElement('div');
+        listEl.className = 'tl-tasks';
+        slotTasks.forEach((t) => {
+          listEl.appendChild(makeTaskRow(org, t, {
+            onSave: saveOrg,
+            onStartPomodoro: startPomodoro,
+            slotBlockId: b.id,
+            iso: today
+          }, ctx));
+        });
+        bCard.appendChild(listEl);
+      } else if (b.kind === 'focus') {
+        const hint = document.createElement('div');
+        hint.className = 'sub';
+        hint.style.fontSize = '12px';
+        hint.textContent = 'Espaço reservado para estudo — clique em 📌 numa tarefa para encaixar aqui.';
+        bCard.appendChild(hint);
+      }
+      pWrap.appendChild(bCard);
+    });
+
+    if (hasBible) {
+      const bc = renderBibleItem();
+      if (bc) pWrap.appendChild(bc);
+    }
+    timelineSec.appendChild(pWrap);
+  });
+
+  if (!anyTimelineContent) {
+    const empty = document.createElement('div');
+    empty.className = 'sub';
+    empty.textContent = 'Sua rotina deste dia está vazia — monte na aba 🗓️ Rotina para ver sua linha do tempo aqui.';
+    timelineSec.appendChild(empty);
+  }
+  container.appendChild(timelineSec);
+
+  const tasksSec = document.createElement('section');
+  tasksSec.className = 'hoje-section';
+  const tHead = document.createElement('div');
+  tHead.className = 'sec-head';
+  const tTitle = document.createElement('div');
+  tTitle.className = 'sec-title';
+  tTitle.textContent = 'Tarefas de hoje';
+  const addTBtn = document.createElement('button');
+  addTBtn.className = 'btn mini';
+  addTBtn.textContent = '+ Detalhada';
+  addTBtn.onclick = () => openTaskModal(org, { dueDate: today }, saveOrg);
+  tHead.append(tTitle, addTBtn);
+  tasksSec.appendChild(tHead);
+
+  if (!unslottedTasks.length) {
+    const p = document.createElement('div');
+    p.className = 'sub';
+    p.textContent = todayTasks.length ? 'Todas as tarefas de hoje já estão encaixadas na rotina!' : 'Nenhuma tarefa solta para hoje.';
+    tasksSec.appendChild(p);
+  } else {
+    const sorted = [...unslottedTasks].sort((a, b) => (a.done - b.done) || ((b.priority || 0) - (a.priority || 0)));
+    sorted.forEach((t) => {
+      tasksSec.appendChild(makeTaskRow(org, t, {
+        onSave: saveOrg,
+        onStartPomodoro: startPomodoro,
+        showSlotBtn: true,
+        iso: today
+      }, ctx));
+    });
+  }
+  container.appendChild(tasksSec);
+
+  const flexHabits = todayHabits.filter((h) => (h.period || 'qualquer') === 'qualquer');
+  const flexBible = bibleToday && biblePeriod === 'qualquer';
+  if (flexHabits.length || flexBible) {
+    const hSec = document.createElement('section');
+    hSec.className = 'hoje-section';
+    const hT = document.createElement('div');
+    hT.className = 'sec-title';
+    hT.textContent = 'Hábitos do dia';
+    hSec.appendChild(hT);
+
+    if (flexHabits.length) {
+      const strip = document.createElement('div');
+      strip.className = 'habit-strip';
+      flexHabits.forEach((h) => strip.appendChild(renderHabitPill(h)));
+      hSec.appendChild(strip);
+    }
+    if (flexBible) {
+      const bc = renderBibleItem();
+      if (bc) hSec.appendChild(bc);
+    }
+    container.appendChild(hSec);
+  }
+}
+
+export function renderTarefas(container, ctx) {
+  const { org, saveOrg, startPomodoro } = ctx;
+  const today = todayIso();
+  const tomorrow = addDaysIso(today, 1);
+  const weekEnd = addDaysIso(today, 6);
+
+  container.innerHTML = '';
+
+  const smartViews = [
+    ['inbox', '📥 Inbox'],
+    ['hoje', '☀️ Hoje'],
+    ['amanha', '🌤️ Amanhã'],
+    ['semana', '📆 7 dias'],
+    ['todas', '📋 Todas'],
+    ['concluidas', '✅ Concluídas']
+  ];
+
+  const navWrap = document.createElement('div');
+  navWrap.className = 'tasks-nav';
+  smartViews.forEach(([k, lbl]) => {
+    const b = document.createElement('button');
+    b.className = 'tab' + (taskView === k ? ' active' : '');
+    b.textContent = lbl;
+    b.onclick = () => { taskView = k; renderTarefas(container, ctx); };
+    navWrap.appendChild(b);
+  });
+  org.lists.filter((l) => l.id !== 'inbox').forEach((l) => {
+    const b = document.createElement('button');
+    b.className = 'tab' + (taskView === `list:${l.id}` ? ' active' : '');
+    b.textContent = l.name;
+    if (taskView !== `list:${l.id}`) b.style.borderColor = l.color + '88';
+    b.onclick = () => { taskView = `list:${l.id}`; renderTarefas(container, ctx); };
+    navWrap.appendChild(b);
+  });
+
+  const addListBtn = document.createElement('button');
+  addListBtn.className = 'tab';
+  addListBtn.textContent = '+ Lista';
+  addListBtn.onclick = () => {
+    const name = prompt('Nome da nova lista:');
+    if (!name || !name.trim()) return;
+    const color = LIST_COLORS[org.lists.length % LIST_COLORS.length];
+    org.lists.push({ id: uid('list'), name: name.trim(), color });
+    saveOrg();
+  };
+  navWrap.appendChild(addListBtn);
+  container.appendChild(navWrap);
+
+  const bar = document.createElement('div');
+  bar.className = 'tasks-bar';
+  const newBtn = document.createElement('button');
+  newBtn.className = 'btn primary';
+  newBtn.textContent = '+ Nova Tarefa';
+  newBtn.onclick = () => {
+    const defList = taskView.startsWith('list:') ? taskView.slice(5) : 'inbox';
+    const defDate = taskView === 'hoje' ? today : taskView === 'amanha' ? tomorrow : '';
+    openTaskModal(org, { listId: defList, dueDate: defDate }, saveOrg);
+  };
+
+  const grpSel = document.createElement('select');
+  grpSel.className = 'inp';
+  grpSel.style.width = 'auto';
+  [['date', 'Agrupar: Data'], ['list', 'Agrupar: Lista'], ['priority', 'Agrupar: Prioridade']].forEach(([v, l]) => {
+    const o = document.createElement('option');
+    o.value = v; o.textContent = l;
+    if (taskGroup === v) o.selected = true;
+    grpSel.appendChild(o);
+  });
+  grpSel.onchange = () => { taskGroup = grpSel.value; renderTarefas(container, ctx); };
+
+  bar.append(newBtn, grpSel);
+  container.appendChild(bar);
+
+  const list = org.tasks.filter((t) => {
+    if (taskView === 'concluidas') return t.done;
+    if (t.done) return false;
+    if (taskView === 'inbox') return t.listId === 'inbox';
+    if (taskView === 'hoje') return t.dueDate === today;
+    if (taskView === 'amanha') return t.dueDate === tomorrow;
+    if (taskView === 'semana') return t.dueDate && t.dueDate >= today && t.dueDate <= weekEnd;
+    if (taskView.startsWith('list:')) return t.listId === taskView.slice(5);
+    return true;
+  });
+
+  if (!list.length) {
+    const empty = document.createElement('div');
+    empty.className = 'soon-box';
+    const sub = document.createElement('div');
+    sub.className = 'sub';
+    sub.textContent = 'Nenhuma tarefa por aqui.';
+    empty.appendChild(sub);
+    container.appendChild(empty);
+    return;
+  }
+
+  const groups = new Map();
+  const pushG = (key, t) => {
+    if (!groups.has(key)) groups.set(key, []);
+    groups.get(key).push(t);
+  };
+
+  if (taskGroup === 'list') {
+    list.forEach((t) => pushG(getList(org, t.listId).name, t));
+  } else if (taskGroup === 'priority') {
+    const pNames = { 3: '🟥 Alta', 2: '🟨 Média', 1: '🟦 Baixa', 0: 'Sem prioridade' };
+    [...list].sort((a, b) => (b.priority || 0) - (a.priority || 0))
+      .forEach((t) => pushG(pNames[t.priority || 0], t));
+  } else {
+    [...list].sort((a, b) => (a.dueDate || '9999').localeCompare(b.dueDate || '9999'))
+      .forEach((t) => {
+        let lbl = 'Sem data';
+        if (t.dueDate) {
+          if (t.dueDate < today) lbl = '⚠️ Atrasadas';
+          else if (t.dueDate === today) lbl = 'Hoje';
+          else if (t.dueDate === tomorrow) lbl = 'Amanhã';
+          else lbl = formatIsoBr(t.dueDate);
+        }
+        pushG(lbl, t);
+      });
+  }
+
+  groups.forEach((items, gName) => {
+    const h = document.createElement('div');
+    h.className = 'month-title';
+    h.textContent = `${gName} (${items.length})`;
+    container.appendChild(h);
+    items.forEach((t) => {
+      container.appendChild(makeTaskRow(org, t, {
+        onSave: saveOrg,
+        onStartPomodoro: startPomodoro,
+        showSlotBtn: t.dueDate === today
+      }, ctx));
+    });
+  });
+}
+
+export function renderCalendario(container, ctx) {
+  const { org, saveOrg, startPomodoro } = ctx;
+  const today = todayIso();
+  container.innerHTML = '';
+
+  const topBar = document.createElement('div');
+  topBar.className = 'cal-top';
+
+  const nav = document.createElement('div');
+  nav.className = 'cal-nav';
+  const prev = document.createElement('button');
+  prev.className = 'btn mini'; prev.textContent = '‹';
+  prev.onclick = () => {
+    calCursor.m--;
+    if (calCursor.m < 0) { calCursor.m = 11; calCursor.y--; }
+    renderCalendario(container, ctx);
+  };
+  const label = document.createElement('strong');
+  label.textContent = `${MONTH_NAMES[calCursor.m]} ${calCursor.y}`;
+  const next = document.createElement('button');
+  next.className = 'btn mini'; next.textContent = '›';
+  next.onclick = () => {
+    calCursor.m++;
+    if (calCursor.m > 11) { calCursor.m = 0; calCursor.y++; }
+    renderCalendario(container, ctx);
+  };
+  const todayBtn = document.createElement('button');
+  todayBtn.className = 'btn mini'; todayBtn.textContent = 'Hoje';
+  todayBtn.onclick = () => {
+    const d = new Date();
+    calCursor = { y: d.getFullYear(), m: d.getMonth() };
+    calSelectedIso = today;
+    renderCalendario(container, ctx);
+  };
+  nav.append(prev, label, next, todayBtn);
+
+  const rightBtns = document.createElement('div');
+  rightBtns.style.cssText = 'display:flex; gap:6px;';
+  const splitBtn = document.createElement('button');
+  splitBtn.className = 'btn mini desktop-only' + (calSplit ? ' on' : '');
+  splitBtn.textContent = '◫ Lista ao lado';
+  splitBtn.onclick = () => { calSplit = !calSplit; renderCalendario(container, ctx); };
+
+  const addBtn = document.createElement('button');
+  addBtn.className = 'btn mini primary';
+  addBtn.textContent = '+ Evento';
+  addBtn.onclick = () => openTaskModal(org, { dueDate: calSelectedIso }, saveOrg);
+  rightBtns.append(splitBtn, addBtn);
+
+  topBar.append(nav, rightBtns);
+  container.appendChild(topBar);
+
+  const filterRow = document.createElement('div');
+  filterRow.className = 'cal-filters';
+  org.lists.forEach((l) => {
+    const on = !calHiddenLists.has(l.id);
+    const chip = document.createElement('button');
+    chip.className = 'cal-filter-chip' + (on ? ' on' : '');
+    chip.style.setProperty('--lc', l.color);
+    chip.textContent = l.name;
+    chip.onclick = () => {
+      if (calHiddenLists.has(l.id)) calHiddenLists.delete(l.id);
+      else calHiddenLists.add(l.id);
+      renderCalendario(container, ctx);
+    };
+    filterRow.appendChild(chip);
+  });
+  container.appendChild(filterRow);
+
+  const layout = document.createElement('div');
+  layout.className = 'cal-layout' + (calSplit ? ' split' : '');
+
+  const calWrap = document.createElement('div');
+  const grid = document.createElement('div');
+  grid.className = 'cal-grid';
+
+  WEEKDAYS_SHORT.forEach((w) => {
+    const wd = document.createElement('div');
+    wd.className = 'cal-wd';
+    wd.textContent = w;
+    grid.appendChild(wd);
+  });
+
+  const firstDay = new Date(calCursor.y, calCursor.m, 1).getDay();
+  const daysInMonth = new Date(calCursor.y, calCursor.m + 1, 0).getDate();
+
+  for (let i = 0; i < firstDay; i++) {
+    const emp = document.createElement('div');
+    emp.className = 'cal-cell empty';
+    grid.appendChild(emp);
+  }
+
+  const visibleTasks = org.tasks.filter((t) => !t.done && !calHiddenLists.has(t.listId) && t.dueDate);
+
+  for (let d = 1; d <= daysInMonth; d++) {
+    const iso = `${calCursor.y}-${String(calCursor.m + 1).padStart(2, '0')}-${String(d).padStart(2, '0')}`;
+    const cell = document.createElement('button');
+    cell.className = 'cal-cell' + (iso === today ? ' today' : '') + (iso === calSelectedIso ? ' selected' : '');
+    cell.onclick = () => { calSelectedIso = iso; renderCalendario(container, ctx); };
+
+    const num = document.createElement('div');
+    num.className = 'cal-num';
+    num.textContent = String(d);
+    cell.appendChild(num);
+
+    const dayTasks = visibleTasks.filter((t) => t.dueDate === iso);
+    const pills = document.createElement('div');
+    pills.className = 'cal-pills';
+    dayTasks.slice(0, 3).forEach((t) => {
+      const l = getList(org, t.listId);
+      const p = document.createElement('div');
+      p.className = 'cal-pill';
+      p.style.background = l.color + '25';
+      p.style.borderLeft = `3px solid ${l.color}`;
+      p.textContent = t.title;
+      pills.appendChild(p);
+    });
+    if (dayTasks.length > 3) {
+      const more = document.createElement('div');
+      more.className = 'cal-more';
+      more.textContent = `+${dayTasks.length - 3}`;
+      pills.appendChild(more);
+    }
+    cell.appendChild(pills);
+    grid.appendChild(cell);
+  }
+
+  calWrap.appendChild(grid);
+
+  const dayPanel = document.createElement('div');
+  dayPanel.className = 'cal-day-panel';
+  const dpHead = document.createElement('div');
+  dpHead.className = 'sec-head';
+  const dpTitle = document.createElement('div');
+  dpTitle.className = 'sec-title';
+  dpTitle.textContent = `Dia ${formatIsoBr(calSelectedIso)}`;
+  const dpAdd = document.createElement('button');
+  dpAdd.className = 'btn mini'; dpAdd.textContent = '+ Tarefa';
+  dpAdd.onclick = () => openTaskModal(org, { dueDate: calSelectedIso }, saveOrg);
+  dpHead.append(dpTitle, dpAdd);
+  dayPanel.appendChild(dpHead);
+
+  const selTasks = visibleTasks.filter((t) => t.dueDate === calSelectedIso);
+  if (!selTasks.length) {
+    const p = document.createElement('div');
+    p.className = 'sub';
+    p.textContent = 'Nada marcado neste dia.';
+    dayPanel.appendChild(p);
+  } else {
+    selTasks.forEach((t) => {
+      dayPanel.appendChild(makeTaskRow(org, t, { onSave: saveOrg, onStartPomodoro: startPomodoro }, ctx));
+    });
+  }
+  calWrap.appendChild(dayPanel);
+  layout.appendChild(calWrap);
+
+  if (calSplit) {
+    const side = document.createElement('div');
+    side.className = 'cal-split-side';
+    const st = document.createElement('div');
+    st.className = 'sec-title';
+    st.style.marginBottom = '8px';
+    st.textContent = 'Sem data';
+    side.appendChild(st);
+
+    const undated = org.tasks.filter((t) => !t.done && !t.dueDate && !calHiddenLists.has(t.listId));
+    if (!undated.length) {
+      const emp = document.createElement('div');
+      emp.className = 'sub';
+      emp.textContent = 'Nenhuma tarefa sem data.';
+      side.appendChild(emp);
+    } else {
+      undated.forEach((t) => {
+        const r = document.createElement('div');
+        r.className = 'split-task';
+        const nm = document.createElement('span');
+        nm.textContent = t.title;
+        const b = document.createElement('button');
+        b.className = 'btn mini';
+        b.textContent = `→ ${formatIsoBr(calSelectedIso)}`;
+        b.onclick = () => { t.dueDate = calSelectedIso; saveOrg(); };
+        r.append(nm, b);
+        side.appendChild(r);
+      });
+    }
+    layout.appendChild(side);
+  }
+
+  container.appendChild(layout);
 }
