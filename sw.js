@@ -1,4 +1,4 @@
-const CACHE_NAME = 'organizador-v4';
+const CACHE_NAME = 'organizador-v5';
 const ASSETS = [
   './',
   './index.html',
@@ -9,6 +9,10 @@ const ASSETS = [
   './js/biblia.js',
   './js/biblia-dados.js',
   './js/livros.js',
+  './js/org-data.js',
+  './js/org-tasks-cal.js',
+  './js/org-habits-routine.js',
+  './js/org-pomodoro.js',
   './icons/icon-192.png',
   './icons/icon-512.png'
 ];
