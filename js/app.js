@@ -1,5 +1,5 @@
 import { db, loginEmail, logout, watchAuth, doc, onSnapshot, setDoc } from './firebase.js';
-import { renderBiblia, getBibliaSummary } from './biblia.js';
+import { renderBiblia, getBibliaSummary, normalizeBibliaData, isBibliaEditing } from './biblia.js';
 import { renderLivros, getLivrosSummary, getInitialLivrosData, isLivrosEditing } from './livros.js';
 
 const authView = document.getElementById('authView');
@@ -18,11 +18,10 @@ let currentRoute = 'home';
 let unsubs = [];
 
 const state = {
-  biblia: { done: [] },
+  biblia: normalizeBibliaData(null),
   livros: getInitialLivrosData()
 };
 
-// Toast
 let toastTimer;
 function toast(msg) {
   toastEl.textContent = msg;
@@ -31,7 +30,6 @@ function toast(msg) {
   toastTimer = setTimeout(() => toastEl.classList.remove('show'), 2000);
 }
 
-// Sync status
 function setSyncStatus(mode, text) {
   syncDot.className = 'sync-dot ' + mode;
   syncText.textContent = text;
@@ -40,7 +38,6 @@ function setSyncStatus(mode, text) {
 window.addEventListener('online', () => setSyncStatus('ok', 'Sincronizado'));
 window.addEventListener('offline', () => setSyncStatus('warn', 'Modo offline'));
 
-// Tema
 function applyTheme(dark) {
   document.documentElement.setAttribute('data-theme', dark ? 'dark' : 'light');
   themeBtn.textContent = dark ? '☀️' : '🌙';
@@ -51,12 +48,10 @@ const savedTheme = localStorage.getItem('org-theme');
 if (savedTheme) applyTheme(savedTheme === 'dark');
 else if (window.matchMedia('(prefers-color-scheme: dark)').matches) applyTheme(true);
 
-// Service Worker (PWA)
 if ('serviceWorker' in navigator) {
   navigator.serviceWorker.register('./sw.js').catch(() => {});
 }
 
-// Login / Logout
 document.getElementById('loginForm').addEventListener('submit', async (e) => {
   e.preventDefault();
   const errEl = document.getElementById('authError');
@@ -70,7 +65,6 @@ document.getElementById('loginForm').addEventListener('submit', async (e) => {
     await loginEmail(email, pass);
   } catch (err) {
     errEl.textContent = `Erro: ${err.code || err.message}`;
-    console.error(err);
   } finally {
     btn.disabled = false;
     btn.textContent = 'Entrar';
@@ -79,7 +73,6 @@ document.getElementById('loginForm').addEventListener('submit', async (e) => {
 
 document.getElementById('logoutBtn').onclick = () => logout();
 
-// Salvar módulo no Firestore
 async function saveModule(modName, payload) {
   if (!currentUser) return;
   state[modName] = payload;
@@ -102,7 +95,6 @@ function updateHomeStats() {
   document.getElementById('statLivros').textContent = getLivrosSummary(state.livros);
 }
 
-// Navegação
 function openRoute(route) {
   currentRoute = route;
   if (route === 'home') {
@@ -142,7 +134,6 @@ document.querySelectorAll('.mod-card').forEach((card) => {
   card.onclick = () => openRoute(card.dataset.route);
 });
 
-// Assinar dados em tempo real ao logar
 watchAuth((user) => {
   unsubs.forEach((u) => u());
   unsubs = [];
@@ -160,13 +151,9 @@ watchAuth((user) => {
 
   const bibliaRef = doc(db, 'users', user.uid, 'modules', 'biblia');
   unsubs.push(onSnapshot(bibliaRef, (snap) => {
-    if (snap.exists()) {
-      state.biblia = { done: snap.data().done || [] };
-    } else {
-      state.biblia = { done: [] };
-    }
+    state.biblia = normalizeBibliaData(snap.exists() ? snap.data() : null);
     updateHomeStats();
-    if (currentRoute === 'biblia') {
+    if (currentRoute === 'biblia' && !isBibliaEditing()) {
       renderBiblia(moduleView, state.biblia, (d) => saveModule('biblia', d));
     }
   }));
