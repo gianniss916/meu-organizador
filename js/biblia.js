@@ -84,7 +84,8 @@ const BOOK_NAMES = [
   "1 João","2 João","3 João","Judas","Apocalipse"
 ];
 
-// Expande Salmos (índice 18) em 150 Salmos individuais para não ficar em 5 blocos gigantes
+const BOOK_INDEX_MAP = Object.fromEntries(BOOK_NAMES.map((n, i) => [n.toLowerCase(), i]));
+
 const EXPANDED_PERICOPES = (() => {
   const out = [];
   let psalmsAdded = false;
@@ -113,8 +114,9 @@ const MONTH_FULL = {
 
 let hideDone = false;
 let showNewPanel = false;
-let newTab = 'gen'; // 'gen' | 'imp'
+let newTab = 'gen';
 let editMode = false;
+let showRebalance = false;
 
 function uid() { return 'plan-' + Math.random().toString(36).slice(2, 10); }
 
@@ -146,10 +148,31 @@ export function isBibliaEditing() {
 export function getBibliaSummary(raw) {
   const data = normalizeBibliaData(raw);
   const plan = data.plans.find((p) => p.id === data.activePlanId) || data.plans[0];
-  if (!plan) return 'Sem planos';
+  if (!plan) return { stat: 'Sem planos', next: '' };
+  const doneSet = new Set(plan.done || []);
   const tot = plan.schedule.length || 1;
-  const n = (plan.done || []).length;
-  return `${plan.title.split('—')[0].trim()}: ${n} / ${tot} (${Math.round((n / tot) * 100)}%)`;
+  const n = doneSet.size;
+  const stat = `${plan.title.split('—')[0].trim()}: ${n} / ${tot} (${Math.round((n / tot) * 100)}%)`;
+
+  if (n >= plan.schedule.length && plan.schedule.length > 0) {
+    return { stat, next: 'Plano concluído! 🎉' };
+  }
+
+  const now = new Date();
+  const ddmm = `${String(now.getDate()).padStart(2, '0')}/${MONTH_ABBR[now.getMonth()]}`;
+  const ddmmyy = `${ddmm}/${String(now.getFullYear()).slice(-2)}`;
+
+  const todayUndone = plan.schedule.find(
+    (it) => !doneSet.has(it.d) && (it.date === ddmmyy || it.date === ddmm)
+  );
+  if (todayUndone) {
+    return { stat, next: `Hoje: ${todayUndone.desc}` };
+  }
+  const firstUndone = plan.schedule.find((it) => !doneSet.has(it.d));
+  return {
+    stat,
+    next: firstUndone ? `Próxima (${firstUndone.date}): ${firstUndone.desc}` : ''
+  };
 }
 
 function formatDateBr(dateObj, includeYear) {
@@ -163,11 +186,155 @@ function addDays(dateStr, offset) {
   return new Date(y, m - 1, d + offset);
 }
 
+function daysBetweenIso(startIso, endIso) {
+  const [sy, sm, sd] = startIso.split('-').map(Number);
+  const [ey, em, ed] = endIso.split('-').map(Number);
+  return Math.round((Date.UTC(ey, em - 1, ed) - Date.UTC(sy, sm - 1, sd)) / 86400000) + 1;
+}
+
+function guessEndDateIso(plan) {
+  const now = new Date();
+  const last = plan?.schedule?.[plan.schedule.length - 1];
+  if (last?.date && last.date.includes('/')) {
+    const parts = last.date.split('/');
+    const d = Number(parts[0]);
+    const mIdx = MONTH_ABBR.indexOf(parts[1]);
+    const y = parts[2] ? 2000 + Number(parts[2]) : now.getFullYear();
+    if (d >= 1 && mIdx >= 0) {
+      return `${y}-${String(mIdx + 1).padStart(2, '0')}-${String(d).padStart(2, '0')}`;
+    }
+  }
+  return `${now.getFullYear()}-12-31`;
+}
+
 function getMonthLabel(dateStr) {
   if (!dateStr || !dateStr.includes('/')) return 'Leituras';
   const parts = dateStr.split('/');
   const mName = MONTH_FULL[parts[1]] || parts[1];
   return parts[2] ? `${mName} 20${parts[2]}` : mName;
+}
+
+function estimateVerses(desc) {
+  const m = desc.trim().match(/^(.+?)\s+(\d+)(?::(\d+))?(?:-(\d+)(?::(\d+))?)?$/);
+  if (!m) return 20;
+  const bIdx = BOOK_INDEX_MAP[m[1].trim().toLowerCase()];
+  if (bIdx === undefined) return 20;
+  const chList = CHAPTER_VERSES[bIdx] || [];
+  const c1 = Number(m[2]);
+
+  if (m[3] && m[4] && m[5]) {
+    // Ex: 2:1-3:12
+    const v1 = Number(m[3]), c2 = Number(m[4]), v2 = Number(m[5]);
+    if (c1 === c2) return Math.max(1, v2 - v1 + 1);
+    let total = Math.max(1, (chList[c1 - 1] || 25) - v1 + 1);
+    for (let c = c1 + 1; c < c2; c++) total += (chList[c - 1] || 25);
+    total += v2;
+    return Math.max(1, total);
+  }
+  if (m[3] && m[4]) {
+    // Ex: 1:1-25
+    return Math.max(1, Number(m[4]) - Number(m[3]) + 1);
+  }
+  if (m[4]) {
+    // Ex: 1-3 (capítulos)
+    const c2 = Number(m[4]);
+    let total = 0;
+    for (let c = Math.min(c1, c2); c <= Math.max(c1, c2); c++) total += (chList[c - 1] || 25);
+    return Math.max(1, total);
+  }
+  return m[3] ? 1 : (chList[c1 - 1] || 20);
+}
+
+function mergeReadingStrings(parts) {
+  const parsed = parts.map((p) => {
+    const m = p.trim().match(/^(.+?)\s+(\d+:\d+)-(\d+:\d+|\d+)$/);
+    if (!m) return { raw: p.trim() };
+    const book = m[1].trim();
+    const start = m[2];
+    const end = m[3].includes(':') ? m[3] : `${start.split(':')[0]}:${m[3]}`;
+    return { raw: p.trim(), book, s: start, e: end };
+  });
+
+  const out = [];
+  parsed.forEach((cur) => {
+    const prev = out[out.length - 1];
+    if (prev && prev.book && cur.book && prev.book === cur.book) {
+      prev.e = cur.e;
+    } else {
+      out.push({ ...cur });
+    }
+  });
+
+  return out.map((g) => {
+    if (!g.book) return g.raw;
+    const [sc, sv] = g.s.split(':');
+    const [ec, ev] = g.e.split(':');
+    if (g.s === g.e) return `${g.book} ${g.s}`;
+    if (sc === ec) return `${g.book} ${sc}:${sv}-${ev}`;
+    return `${g.book} ${g.s}-${g.e}`;
+  }).join('; ');
+}
+
+function rebalancePlan(plan, doneSet, startIso, endIso) {
+  const doneItems = plan.schedule.filter((it) => doneSet.has(it.d));
+  const undoneItems = plan.schedule.filter((it) => !doneSet.has(it.d));
+
+  const units = [];
+  undoneItems.forEach((it) => {
+    it.desc.split(';').map((s) => s.trim()).filter(Boolean).forEach((part) => {
+      units.push({ desc: part, v: estimateVerses(part) });
+    });
+  });
+
+  const M = units.length;
+  if (!M) return;
+  const availDays = Math.max(1, daysBetweenIso(startIso, endIso));
+  const N = Math.min(availDays, M);
+  const totalV = units.reduce((acc, u) => acc + u.v, 0);
+
+  const startDt = addDays(startIso, 0);
+  const endDt = addDays(startIso, N - 1);
+  const spansYears = startDt.getFullYear() !== endDt.getFullYear();
+
+  const newSchedule = doneItems.map((it, idx) => ({
+    d: idx + 1,
+    date: it.date,
+    desc: it.desc
+  }));
+  const newDone = newSchedule.map((it) => it.d);
+
+  let idx = 0;
+  let cumV = 0;
+
+  for (let d = 1; d <= N; d++) {
+    const targetCum = (d / N) * totalV;
+    const maxEnd = M - (N - d);
+
+    const slice = [];
+    slice.push(units[idx]);
+    cumV += units[idx].v;
+    idx++;
+
+    while (idx < maxEnd) {
+      const nextV = cumV + units[idx].v;
+      if (Math.abs(nextV - targetCum) <= Math.abs(cumV - targetCum)) {
+        slice.push(units[idx]);
+        cumV = nextV;
+        idx++;
+      } else {
+        break;
+      }
+    }
+
+    newSchedule.push({
+      d: newSchedule.length + 1,
+      date: formatDateBr(addDays(startIso, d - 1), spansYears),
+      desc: mergeReadingStrings(slice.map((u) => u.desc))
+    });
+  }
+
+  plan.schedule = newSchedule;
+  plan.done = newDone;
 }
 
 function getRangeUnits(fromIdx, toIdx, mode, reverseInsideBook) {
@@ -218,15 +385,11 @@ function formatDaySlice(slice, mode) {
     }).join('; ');
   }
 
-  // Para Perícopes e Versículos: agrupa blocos consecutivos do mesmo livro
   const groups = [];
   slice.forEach((u) => {
     const last = groups[groups.length - 1];
-    if (last && last.b === u.b) {
-      last.e = u.e;
-    } else {
-      groups.push({ b: u.b, s: u.s, e: u.e });
-    }
+    if (last && last.b === u.b) last.e = u.e;
+    else groups.push({ b: u.b, s: u.s, e: u.e });
   });
 
   return groups.map((g) => {
@@ -255,16 +418,13 @@ function buildSmartSchedule(fromIdx, toIdx, startDateStr, requestedDays, mode, r
 
   for (let d = 1; d <= N; d++) {
     const targetCum = (d / N) * totalV;
-    const remDays = N - d;
-    const maxEnd = M - remDays;
+    const maxEnd = M - (N - d);
 
     const slice = [];
-    // Sempre pega ao menos 1 unidade
     slice.push(units[idx]);
     cumV += units[idx].v;
     idx++;
 
-    // Adiciona próximas unidades inteiras se isso deixar mais perto do alvo acumulado
     while (idx < maxEnd) {
       const nextV = cumV + units[idx].v;
       if (Math.abs(nextV - targetCum) <= Math.abs(cumV - targetCum)) {
@@ -344,7 +504,7 @@ export function renderBiblia(container, rawData, onSave) {
   const newBtn = document.createElement('button');
   newBtn.className = 'btn' + (showNewPanel ? ' on' : '');
   newBtn.textContent = showNewPanel ? 'Fechar' : '+ Novo Plano';
-  newBtn.onclick = () => { showNewPanel = !showNewPanel; editMode = false; renderBiblia(container, data, onSave); };
+  newBtn.onclick = () => { showNewPanel = !showNewPanel; editMode = false; showRebalance = false; renderBiblia(container, data, onSave); };
 
   const hideBtn = document.createElement('button');
   hideBtn.className = 'btn' + (hideDone ? ' on' : '');
@@ -354,7 +514,7 @@ export function renderBiblia(container, rawData, onSave) {
   const editBtn = document.createElement('button');
   editBtn.className = 'btn' + (editMode ? ' on' : '');
   editBtn.textContent = editMode ? 'Concluir' : 'Editar';
-  editBtn.onclick = () => { editMode = !editMode; showNewPanel = false; renderBiblia(container, data, onSave); };
+  editBtn.onclick = () => { editMode = !editMode; showNewPanel = false; showRebalance = false; renderBiblia(container, data, onSave); };
 
   actions.append(newBtn, hideBtn, editBtn);
   top.append(titleWrap, actions);
@@ -378,6 +538,8 @@ export function renderBiblia(container, rawData, onSave) {
     container.appendChild(planBar);
   }
 
+  const todayIso = new Date().toISOString().slice(0, 10);
+
   // PAINEL: NOVO PLANO
   if (showNewPanel) {
     const panel = document.createElement('div');
@@ -393,8 +555,6 @@ export function renderBiblia(container, rawData, onSave) {
       tabs.appendChild(t);
     });
     panel.appendChild(tabs);
-
-    const todayIso = new Date().toISOString().slice(0, 10);
 
     if (newTab === 'gen') {
       const form = document.createElement('div');
@@ -470,6 +630,7 @@ export function renderBiblia(container, rawData, onSave) {
       selTo.onchange = updatePreview;
       selMode.onchange = updatePreview;
       inDays.oninput = updatePreview;
+      revCheck.onchange = updatePreview;
       updatePreview();
 
       const createBtn = document.createElement('button');
@@ -582,9 +743,14 @@ export function renderBiblia(container, rawData, onSave) {
       saveAll(true);
     };
 
+    const rebalBtn = document.createElement('button');
+    rebalBtn.className = 'btn' + (showRebalance ? ' on' : '');
+    rebalBtn.textContent = '📅 Reagrupar até data final';
+    rebalBtn.onclick = () => { showRebalance = !showRebalance; renderBiblia(container, data, onSave); };
+
     const archBtn = document.createElement('button');
     archBtn.className = 'btn';
-    archBtn.textContent = plan.archived ? 'Desarquivar plano' : '📦 Arquivar plano';
+    archBtn.textContent = plan.archived ? 'Desarquivar plano' : '📦 Arquivar';
     archBtn.onclick = () => {
       plan.archived = !plan.archived;
       if (plan.archived) {
@@ -597,7 +763,7 @@ export function renderBiblia(container, rawData, onSave) {
 
     const delBtn = document.createElement('button');
     delBtn.className = 'btn danger';
-    delBtn.textContent = 'Excluir plano';
+    delBtn.textContent = 'Excluir';
     delBtn.disabled = data.plans.length <= 1;
     delBtn.onclick = () => {
       if (!confirm(`Excluir "${plan.title}"?`)) return;
@@ -607,8 +773,80 @@ export function renderBiblia(container, rawData, onSave) {
       saveAll(true);
     };
 
-    rowTools.append(markUntilBtn, archBtn, delBtn);
+    rowTools.append(markUntilBtn, rebalBtn, archBtn, delBtn);
     form.append(inT, inS, rowTools);
+
+    // Subpainel: Reagrupar mantendo data final fixa
+    if (showRebalance) {
+      const undoneCount = plan.schedule.filter((it) => !doneSet.has(it.d)).length;
+      const box = document.createElement('div');
+      box.className = 'bib-rebalance-box';
+
+      const info = document.createElement('div');
+      info.className = 'sub';
+      info.textContent = 'Mantém os dias já lidos intactos e redistribui as leituras pendentes sem quebrar perícopes até a data limite:';
+
+      const rowDates = document.createElement('div');
+      rowDates.className = 'edit-row';
+
+      const wrapStart = document.createElement('label');
+      wrapStart.innerHTML = '<span class="sub">Recomeçar em:</span>';
+      const inReStart = document.createElement('input');
+      inReStart.type = 'date';
+      inReStart.value = todayIso;
+      wrapStart.appendChild(inReStart);
+
+      const wrapEnd = document.createElement('label');
+      wrapEnd.innerHTML = '<span class="sub">Terminar em (fixo):</span>';
+      const inReEnd = document.createElement('input');
+      inReEnd.type = 'date';
+      inReEnd.value = guessEndDateIso(plan);
+      wrapEnd.appendChild(inReEnd);
+
+      rowDates.append(wrapStart, wrapEnd);
+
+      const prevRe = document.createElement('div');
+      prevRe.className = 'sub';
+
+      const applyReBtn = document.createElement('button');
+      applyReBtn.className = 'btn primary full';
+      applyReBtn.textContent = 'Aplicar Reagrupamento';
+
+      const updateRePreview = () => {
+        if (!undoneCount) {
+          prevRe.textContent = 'Todas as leituras desse plano já foram concluídas!';
+          applyReBtn.disabled = true;
+          return;
+        }
+        const days = daysBetweenIso(inReStart.value, inReEnd.value);
+        if (days < 1) {
+          prevRe.textContent = '⚠️ A data final precisa ser igual ou maior que a data inicial.';
+          applyReBtn.disabled = true;
+          return;
+        }
+        applyReBtn.disabled = false;
+        if (undoneCount > days) {
+          prevRe.textContent = `${undoneCount} leituras pendentes serão reagrupadas em ${days} dias (alguns dias ficarão com 2 passagens curtas para terminar na data limite).`;
+        } else {
+          prevRe.textContent = `${undoneCount} leituras pendentes em ${days} dias disponíveis (como há dias de folga, continuará 1 por dia e terminará antes do prazo!).`;
+        }
+      };
+
+      inReStart.onchange = updateRePreview;
+      inReEnd.onchange = updateRePreview;
+      updateRePreview();
+
+      applyReBtn.onclick = () => {
+        rebalancePlan(plan, doneSet, inReStart.value, inReEnd.value);
+        showRebalance = false;
+        editMode = false;
+        saveAll(true);
+      };
+
+      box.append(info, rowDates, prevRe, applyReBtn);
+      form.appendChild(box);
+    }
+
     edBox.appendChild(form);
     container.appendChild(edBox);
   }
