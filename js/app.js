@@ -69,7 +69,8 @@ document.getElementById('loginForm').addEventListener('submit', async (e) => {
     const pass = document.getElementById('loginPass').value;
     await loginEmail(email, pass);
   } catch (err) {
-    errEl.textContent = 'E-mail ou senha inválidos.';
+    errEl.textContent = `Erro: ${err.code || err.message}`;
+    console.error(err);
   } finally {
     btn.disabled = false;
     btn.textContent = 'Entrar';
