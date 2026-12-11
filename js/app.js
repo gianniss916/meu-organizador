@@ -1,25 +1,31 @@
 import { db, loginEmail, logout, watchAuth, doc, onSnapshot, setDoc } from './firebase.js';
-import { renderBiblia, getBibliaSummary, normalizeBibliaData, isBibliaEditing } from './biblia.js';
-import { renderLivros, getLivrosSummary, getInitialLivrosData, isLivrosEditing } from './livros.js';
+import { renderBiblia, normalizeBibliaData, isBibliaEditing } from './biblia.js';
+import { renderLivros, getInitialLivrosData, isLivrosEditing } from './livros.js';
+import { normalizeOrgData } from './org-data.js';
+import { renderHoje, renderTarefas, renderCalendario, isTasksModalOpen } from './org-tasks-cal.js';
+import { renderHabitos, renderRotina, isHabitsEditing } from './org-habits-routine.js';
+import { renderPomodoro, setPomodoroTask } from './org-pomodoro.js';
 
 const authView = document.getElementById('authView');
 const appView = document.getElementById('appView');
-const homeView = document.getElementById('homeView');
 const moduleView = document.getElementById('moduleView');
-const backBtn = document.getElementById('backBtn');
 const topTitle = document.getElementById('topTitle');
 const syncDot = document.getElementById('syncDot');
 const syncText = document.getElementById('syncText');
 const themeBtn = document.getElementById('themeBtn');
 const toastEl = document.getElementById('toast');
+const orgTabsEl = document.getElementById('orgTabs');
+const moduleSelect = document.getElementById('moduleSelect');
 
 let currentUser = null;
-let currentRoute = 'home';
+let currentModule = 'org';
+let currentOrgTab = 'hoje';
 let unsubs = [];
 
 const state = {
   biblia: normalizeBibliaData(null),
-  livros: getInitialLivrosData()
+  livros: getInitialLivrosData(),
+  org: normalizeOrgData(null)
 };
 
 let toastTimer;
@@ -73,76 +79,98 @@ document.getElementById('loginForm').addEventListener('submit', async (e) => {
 
 document.getElementById('logoutBtn').onclick = () => logout();
 
-async function saveModule(modName, payload) {
+async function saveModule(modName, payload, silent = false) {
   if (!currentUser) return;
   state[modName] = payload;
-  updateHomeStats();
   setSyncStatus('warn', 'Salvando...');
   try {
-    await setDoc(doc(db, 'users', currentUser.uid, 'modules', modName), {
+    await setDoc(doc(db, 'users', currentUser.uid, 'modules', modName === 'org' ? 'organizer' : modName), {
       ...payload,
       updatedAt: Date.now()
     });
     setSyncStatus(navigator.onLine ? 'ok' : 'warn', navigator.onLine ? 'Sincronizado' : 'Salvo offline');
-    toast('Salvo!');
+    if (!silent) toast('Salvo!');
   } catch (err) {
     setSyncStatus('warn', 'Erro ao sincronizar');
   }
 }
 
-function updateHomeStats() {
-  const bibInfo = getBibliaSummary(state.biblia);
-  const statBibEl = document.getElementById('statBiblia');
-  statBibEl.innerHTML = '';
-  const line1 = document.createElement('div');
-  line1.textContent = bibInfo.stat;
-  statBibEl.appendChild(line1);
-  if (bibInfo.next) {
-    const line2 = document.createElement('div');
-    line2.className = 'mod-next';
-    line2.textContent = bibInfo.next;
-    statBibEl.appendChild(line2);
-  }
-  document.getElementById('statLivros').textContent = getLivrosSummary(state.livros);
+function getOrgCtx() {
+  return {
+    org: state.org,
+    biblia: state.biblia,
+    saveOrg: () => {
+      renderCurrent();
+      saveModule('org', state.org);
+    },
+    saveBiblia: (newBib) => {
+      state.biblia = newBib;
+      renderCurrent();
+      saveModule('biblia', state.biblia);
+    },
+    startPomodoro: (task) => {
+      setPomodoroTask(task);
+      currentModule = 'org';
+      currentOrgTab = 'pomodoro';
+      renderCurrent();
+    },
+    toast
+  };
 }
 
-function openRoute(route) {
-  currentRoute = route;
-  if (route === 'home') {
-    homeView.classList.remove('hidden');
-    moduleView.classList.add('hidden');
-    backBtn.classList.add('hidden');
-    topTitle.textContent = 'Meu Organizador';
-    updateHomeStats();
+function renderCurrent() {
+  moduleSelect.value = currentModule;
+  orgTabsEl.classList.toggle('hidden', currentModule !== 'org');
+
+  if (currentModule === 'org') {
+    orgTabsEl.querySelectorAll('.org-tab').forEach((b) => {
+      b.classList.toggle('active', b.dataset.tab === currentOrgTab);
+    });
+    const tabNames = {
+      hoje: 'Hoje', tarefas: 'Tarefas', calendario: 'Agenda',
+      habitos: 'Hábitos', rotina: 'Rotina Semanal', pomodoro: 'Foco (Pomodoro)'
+    };
+    topTitle.textContent = tabNames[currentOrgTab] || 'Organizador';
+
+    const ctx = getOrgCtx();
+    if (currentOrgTab === 'hoje') renderHoje(moduleView, ctx);
+    else if (currentOrgTab === 'tarefas') renderTarefas(moduleView, ctx);
+    else if (currentOrgTab === 'calendario') renderCalendario(moduleView, ctx);
+    else if (currentOrgTab === 'habitos') renderHabitos(moduleView, ctx);
+    else if (currentOrgTab === 'rotina') renderRotina(moduleView, ctx);
+    else if (currentOrgTab === 'pomodoro') renderPomodoro(moduleView, ctx);
     return;
   }
 
-  homeView.classList.add('hidden');
-  moduleView.classList.remove('hidden');
-  backBtn.classList.remove('hidden');
-
-  if (route === 'biblia') {
+  if (currentModule === 'biblia') {
     topTitle.textContent = 'Bíblia';
     renderBiblia(moduleView, state.biblia, (d) => saveModule('biblia', d));
-  } else if (route === 'livros') {
+  } else if (currentModule === 'livros') {
     topTitle.textContent = 'Livros';
     renderLivros(moduleView, state.livros, (d) => saveModule('livros', d));
   } else {
-    const names = { hoje: 'Hoje & Hábitos', faculdade: 'Faculdade (UEM)', pomodoro: 'Pomodoro' };
-    topTitle.textContent = names[route] || 'Módulo';
+    topTitle.textContent = 'Faculdade (UEM)';
     moduleView.innerHTML = `
       <div class="soon-box">
-        <h2>${names[route]}</h2>
-        <p class="sub">Espaço reservado na Base. Vamos desenhar e ligar este módulo na próxima etapa!</p>
+        <h2>🎓 Faculdade (UEM)</h2>
+        <p class="sub">Próxima etapa! A lista "Faculdade (UEM)" já está conectada nas suas Tarefas, Agenda e Pomodoro.</p>
       </div>
     `;
   }
-  window.scrollTo(0, 0);
 }
 
-backBtn.onclick = () => openRoute('home');
-document.querySelectorAll('.mod-card').forEach((card) => {
-  card.onclick = () => openRoute(card.dataset.route);
+moduleSelect.onchange = () => {
+  currentModule = moduleSelect.value;
+  renderCurrent();
+  window.scrollTo(0, 0);
+};
+
+orgTabsEl.querySelectorAll('.org-tab').forEach((btn) => {
+  btn.onclick = () => {
+    currentOrgTab = btn.dataset.tab;
+    renderCurrent();
+    window.scrollTo(0, 0);
+  };
 });
 
 watchAuth((user) => {
@@ -160,13 +188,22 @@ watchAuth((user) => {
   appView.classList.remove('hidden');
   setSyncStatus(navigator.onLine ? 'ok' : 'warn', navigator.onLine ? 'Sincronizado' : 'Modo offline');
 
+  const orgRef = doc(db, 'users', user.uid, 'modules', 'organizer');
+  unsubs.push(onSnapshot(orgRef, (snap) => {
+    state.org = normalizeOrgData(snap.exists() ? snap.data() : null);
+    if (!snap.exists()) {
+      setDoc(orgRef, { ...state.org, updatedAt: Date.now() }).catch(() => {});
+    }
+    if (currentModule === 'org' && currentOrgTab !== 'pomodoro' && !isTasksModalOpen() && !isHabitsEditing()) {
+      renderCurrent();
+    }
+  }));
+
   const bibliaRef = doc(db, 'users', user.uid, 'modules', 'biblia');
   unsubs.push(onSnapshot(bibliaRef, (snap) => {
     state.biblia = normalizeBibliaData(snap.exists() ? snap.data() : null);
-    updateHomeStats();
-    if (currentRoute === 'biblia' && !isBibliaEditing()) {
-      renderBiblia(moduleView, state.biblia, (d) => saveModule('biblia', d));
-    }
+    if (currentModule === 'biblia' && !isBibliaEditing()) renderCurrent();
+    else if (currentModule === 'org' && currentOrgTab === 'hoje' && !isTasksModalOpen()) renderCurrent();
   }));
 
   const livrosRef = doc(db, 'users', user.uid, 'modules', 'livros');
@@ -177,11 +214,10 @@ watchAuth((user) => {
       state.livros = getInitialLivrosData();
       setDoc(livrosRef, { ...state.livros, updatedAt: Date.now() }).catch(() => {});
     }
-    updateHomeStats();
-    if (currentRoute === 'livros' && !isLivrosEditing()) {
-      renderLivros(moduleView, state.livros, (d) => saveModule('livros', d));
-    }
+    if (currentModule === 'livros' && !isLivrosEditing()) renderCurrent();
   }));
 
-  openRoute('home');
+  currentModule = 'org';
+  currentOrgTab = 'hoje';
+  renderCurrent();
 });
