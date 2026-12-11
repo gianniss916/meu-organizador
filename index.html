@@ -12,7 +12,7 @@
 </head>
 <body>
 
-  <!-- TELA DE LOGIN -->
+  <!-- LOGIN -->
   <section id="authView" class="auth-wrap">
     <div class="auth-card">
       <h1>Meu Organizador</h1>
@@ -32,14 +32,13 @@
     </div>
   </section>
 
-  <!-- TELA DO APP -->
+  <!-- APP -->
   <div id="appView" class="hidden">
     <header class="topbar">
       <div class="topbar-inner">
         <div class="top-left">
-          <button id="backBtn" class="btn hidden" aria-label="Voltar">← Início</button>
           <div>
-            <div class="brand" id="topTitle">Meu Organizador</div>
+            <div class="brand" id="topTitle">Hoje</div>
             <div class="sync-row">
               <span class="sync-dot" id="syncDot"></span>
               <span id="syncText" class="sync-text">Conectando...</span>
@@ -47,74 +46,31 @@
           </div>
         </div>
         <div class="top-actions">
-          <button id="themeBtn" class="btn" title="Alternar tema">🌙</button>
+          <div class="mod-switcher">
+            <select id="moduleSelect" aria-label="Trocar módulo">
+              <option value="org">📋 Organizador</option>
+              <option value="biblia">📖 Bíblia</option>
+              <option value="livros">📚 Livros</option>
+              <option value="faculdade">🎓 Faculdade (UEM)</option>
+            </select>
+          </div>
+          <button id="themeBtn" class="btn icon-btn" title="Alternar tema">🌙</button>
           <button id="logoutBtn" class="btn" title="Sair da conta">Sair</button>
         </div>
       </div>
+
+      <!-- Abas internas do Organizador -->
+      <nav id="orgTabs" class="org-tabs">
+        <button class="org-tab active" data-tab="hoje">☀️ Hoje</button>
+        <button class="org-tab" data-tab="tarefas">✓ Tarefas</button>
+        <button class="org-tab" data-tab="calendario">📅 Agenda</button>
+        <button class="org-tab" data-tab="habitos">🎯 Hábitos</button>
+        <button class="org-tab" data-tab="rotina">🗓️ Rotina</button>
+        <button class="org-tab" data-tab="pomodoro">⏱️ Foco</button>
+      </nav>
     </header>
 
-    <!-- INÍCIO LIMPO (MÓDULOS) -->
-    <main id="homeView" class="container">
-      <div class="home-intro">
-        <h1>Escolha o foco de agora</h1>
-        <p class="sub">Módulos separados, tudo sincronizado na mesma conta.</p>
-      </div>
-
-      <div class="module-grid">
-        <button class="mod-card" data-route="biblia">
-          <div class="mod-head">
-            <span class="mod-icon">📖</span>
-            <span class="mod-badge active">Ativo</span>
-          </div>
-          <h2>Bíblia</h2>
-          <p class="mod-desc">Plano de leitura dos Evangelhos (137 dias)</p>
-          <div class="mod-stat" id="statBiblia">Carregando...</div>
-        </button>
-
-        <button class="mod-card" data-route="livros">
-          <div class="mod-head">
-            <span class="mod-icon">📚</span>
-            <span class="mod-badge active">Ativo</span>
-          </div>
-          <h2>Livros</h2>
-          <p class="mod-desc">Roteiro: Fé, Filosofia &amp; Cidade</p>
-          <div class="mod-stat" id="statLivros">Carregando...</div>
-        </button>
-
-        <button class="mod-card soon" data-route="hoje">
-          <div class="mod-head">
-            <span class="mod-icon">☀️</span>
-            <span class="mod-badge">Em breve</span>
-          </div>
-          <h2>Hoje &amp; Hábitos</h2>
-          <p class="mod-desc">Rotina diária, bons hábitos e contagem de maus hábitos</p>
-          <div class="mod-stat">Módulo planejado</div>
-        </button>
-
-        <button class="mod-card soon" data-route="faculdade">
-          <div class="mod-head">
-            <span class="mod-icon">🎓</span>
-            <span class="mod-badge">Em breve</span>
-          </div>
-          <h2>Faculdade (UEM)</h2>
-          <p class="mod-desc">Matérias, provas, faltas e cálculo de notas</p>
-          <div class="mod-stat">Módulo planejado</div>
-        </button>
-
-        <button class="mod-card soon" data-route="pomodoro">
-          <div class="mod-head">
-            <span class="mod-icon">⏱️</span>
-            <span class="mod-badge">Em breve</span>
-          </div>
-          <h2>Pomodoro</h2>
-          <p class="mod-desc">Timer de foco com registro de tempo e Wake Lock</p>
-          <div class="mod-stat">Módulo planejado</div>
-        </button>
-      </div>
-    </main>
-
-    <!-- ÁREA DO MÓDULO ABERTO -->
-    <main id="moduleView" class="container hidden"></main>
+    <main id="moduleView" class="container"></main>
   </div>
 
   <div id="toast" class="toast"></div>
