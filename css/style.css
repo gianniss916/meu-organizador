@@ -365,3 +365,82 @@ body {
   z-index: 50;
 }
 .toast.show { opacity: .92; }
+/* Upgrades do módulo Bíblia */
+.bib-actions { display: flex; gap: 6px; flex-wrap: wrap; }
+
+.bib-plan-bar { margin-bottom: 12px; }
+.bib-plan-bar select {
+  width: 100%;
+  font: inherit;
+  font-size: 14px;
+  font-weight: 600;
+  padding: 9px 12px;
+  border: 1px solid var(--border);
+  border-radius: 10px;
+  background: var(--card);
+  color: var(--ink);
+}
+
+.bib-panel {
+  background: var(--card);
+  border: 1px solid var(--border);
+  border-radius: 12px;
+  padding: 14px;
+  margin-bottom: 16px;
+}
+.bib-panel textarea {
+  font: inherit;
+  font-size: 13px;
+  padding: 9px 10px;
+  border: 1px solid var(--border);
+  border-radius: 8px;
+  background: var(--bg);
+  color: var(--ink);
+  width: 100%;
+  resize: vertical;
+}
+
+.bib-check-inline {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  font-size: 13px;
+  color: var(--ink);
+  cursor: pointer;
+}
+.bib-check-inline input { width: 17px; height: 17px; accent-color: var(--accent); }
+
+.bib-edit-row { cursor: default; align-items: center; }
+.bib-edit-row input {
+  font: inherit;
+  font-size: 13.5px;
+  padding: 6px 8px;
+  border: 1px solid var(--border);
+  border-radius: 8px;
+  background: var(--bg);
+  color: var(--ink);
+}
+
+.fab-today {
+  position: fixed;
+  right: 16px;
+  bottom: calc(18px + env(safe-area-inset-bottom, 0px));
+  z-index: 30;
+  font: inherit;
+  font-size: 13.5px;
+  font-weight: 700;
+  padding: 10px 16px;
+  border-radius: 99px;
+  border: 1px solid var(--accent);
+  background: var(--accent);
+  color: #fff;
+  box-shadow: 0 6px 18px rgba(0, 0, 0, .18);
+  cursor: pointer;
+}
+.fab-today:active { transform: scale(.97); }
+
+@keyframes flashHighlight {
+  0%, 100% { border-color: var(--border); box-shadow: none; }
+  25%, 65% { border-color: var(--accent); box-shadow: 0 0 0 3px var(--accent-light); }
+}
+.bib-card.flash-focus { animation: flashHighlight 1.6s ease; }
