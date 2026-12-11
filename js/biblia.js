@@ -1,3 +1,5 @@
+import { CHAPTER_VERSES, PERICOPES } from './biblia-dados.js';
+
 const DEFAULT_SCHEDULE = [
   {"d":1,"date":"17/ago","desc":"Mateus 1:1-25"},{"d":2,"date":"18/ago","desc":"Mateus 2:1-3:12"},
   {"d":3,"date":"19/ago","desc":"Mateus 3:13-4:17"},{"d":4,"date":"20/ago","desc":"Mateus 4:18-5:20"},
@@ -70,25 +72,37 @@ const DEFAULT_SCHEDULE = [
   {"d":137,"date":"31/dez","desc":"João 20:30-21:25"}
 ];
 
-const BIBLE_BOOKS = [
-  { n: "Gênesis", c: 50 }, { n: "Êxodo", c: 40 }, { n: "Levítico", c: 27 }, { n: "Números", c: 36 },
-  { n: "Deuteronômio", c: 34 }, { n: "Josué", c: 24 }, { n: "Juízes", c: 21 }, { n: "Rute", c: 4 },
-  { n: "1 Samuel", c: 31 }, { n: "2 Samuel", c: 24 }, { n: "1 Reis", c: 22 }, { n: "2 Reis", c: 25 },
-  { n: "1 Crônicas", c: 29 }, { n: "2 Crônicas", c: 36 }, { n: "Esdras", c: 10 }, { n: "Neemias", c: 13 },
-  { n: "Ester", c: 10 }, { n: "Jó", c: 42 }, { n: "Salmos", c: 150 }, { n: "Provérbios", c: 31 },
-  { n: "Eclesiastes", c: 12 }, { n: "Cantares", c: 8 }, { n: "Isaías", c: 66 }, { n: "Jeremias", c: 52 },
-  { n: "Lamentações", c: 5 }, { n: "Ezequiel", c: 48 }, { n: "Daniel", c: 12 }, { n: "Oséias", c: 14 },
-  { n: "Joel", c: 3 }, { n: "Amós", c: 9 }, { n: "Obadias", c: 1 }, { n: "Jonas", c: 4 },
-  { n: "Miquéias", c: 7 }, { n: "Naum", c: 3 }, { n: "Habacuque", c: 3 }, { n: "Sofonias", c: 3 },
-  { n: "Ageu", c: 2 }, { n: "Zacarias", c: 14 }, { n: "Malaquias", c: 4 },
-  { n: "Mateus", c: 28 }, { n: "Marcos", c: 16 }, { n: "Lucas", c: 24 }, { n: "João", c: 21 },
-  { n: "Atos", c: 28 }, { n: "Romanos", c: 16 }, { n: "1 Coríntios", c: 16 }, { n: "2 Coríntios", c: 13 },
-  { n: "Gálatas", c: 6 }, { n: "Efésios", c: 6 }, { n: "Filipenses", c: 4 }, { n: "Colossenses", c: 4 },
-  { n: "1 Tessalonicenses", c: 5 }, { n: "2 Tessalonicenses", c: 3 }, { n: "1 Timóteo", c: 6 }, { n: "2 Timóteo", c: 4 },
-  { n: "Tito", c: 3 }, { n: "Filemom", c: 1 }, { n: "Hebreus", c: 13 }, { n: "Tiago", c: 5 },
-  { n: "1 Pedro", c: 5 }, { n: "2 Pedro", c: 3 }, { n: "1 João", c: 5 }, { n: "2 João", c: 1 },
-  { n: "3 João", c: 1 }, { n: "Judas", c: 1 }, { n: "Apocalipse", c: 22 }
+const BOOK_NAMES = [
+  "Gênesis","Êxodo","Levítico","Números","Deuteronômio","Josué","Juízes","Rute",
+  "1 Samuel","2 Samuel","1 Reis","2 Reis","1 Crônicas","2 Crônicas","Esdras","Neemias",
+  "Ester","Jó","Salmos","Provérbios","Eclesiastes","Cantares","Isaías","Jeremias",
+  "Lamentações","Ezequiel","Daniel","Oséias","Joel","Amós","Obadias","Jonas",
+  "Miquéias","Naum","Habacuque","Sofonias","Ageu","Zacarias","Malaquias",
+  "Mateus","Marcos","Lucas","João","Atos","Romanos","1 Coríntios","2 Coríntios",
+  "Gálatas","Efésios","Filipenses","Colossenses","1 Tessalonicenses","2 Tessalonicenses",
+  "1 Timóteo","2 Timóteo","Tito","Filemom","Hebreus","Tiago","1 Pedro","2 Pedro",
+  "1 João","2 João","3 João","Judas","Apocalipse"
 ];
+
+// Expande Salmos (índice 18) em 150 Salmos individuais para não ficar em 5 blocos gigantes
+const EXPANDED_PERICOPES = (() => {
+  const out = [];
+  let psalmsAdded = false;
+  PERICOPES.forEach((p) => {
+    if (p[0] === 18) {
+      if (!psalmsAdded) {
+        psalmsAdded = true;
+        CHAPTER_VERSES[18].forEach((vCount, idx) => {
+          const ch = idx + 1;
+          out.push([18, `${ch}:1`, 18, `${ch}:${vCount}`, vCount]);
+        });
+      }
+    } else {
+      out.push(p);
+    }
+  });
+  return out;
+})();
 
 const MONTH_ABBR = ['jan', 'fev', 'mar', 'abr', 'mai', 'jun', 'jul', 'ago', 'set', 'out', 'nov', 'dez'];
 const MONTH_FULL = {
@@ -141,14 +155,12 @@ export function getBibliaSummary(raw) {
 function formatDateBr(dateObj, includeYear) {
   const dd = String(dateObj.getDate()).padStart(2, '0');
   const mm = MONTH_ABBR[dateObj.getMonth()];
-  if (!includeYear) return `${dd}/${mm}`;
-  return `${dd}/${mm}/${String(dateObj.getFullYear()).slice(-2)}`;
+  return includeYear ? `${dd}/${mm}/${String(dateObj.getFullYear()).slice(-2)}` : `${dd}/${mm}`;
 }
 
 function addDays(dateStr, offset) {
   const [y, m, d] = dateStr.split('-').map(Number);
-  const dt = new Date(y, m - 1, d + offset);
-  return dt;
+  return new Date(y, m - 1, d + offset);
 }
 
 function getMonthLabel(dateStr) {
@@ -158,50 +170,116 @@ function getMonthLabel(dateStr) {
   return parts[2] ? `${mName} 20${parts[2]}` : mName;
 }
 
-function buildGeneratedSchedule(fromIdx, toIdx, startDateStr, totalDays, reverseChapters) {
-  const chapters = [];
+function getRangeUnits(fromIdx, toIdx, mode, reverseInsideBook) {
   const step = fromIdx <= toIdx ? 1 : -1;
-  for (let i = fromIdx; step > 0 ? i <= toIdx : i >= toIdx; i += step) {
-    const bk = BIBLE_BOOKS[i];
-    if (step < 0 && reverseChapters) {
-      for (let ch = bk.c; ch >= 1; ch--) chapters.push({ b: bk.n, c: ch });
+  const units = [];
+
+  for (let b = fromIdx; step > 0 ? b <= toIdx : b >= toIdx; b += step) {
+    if (mode === 'pericope') {
+      let list = EXPANDED_PERICOPES.filter((p) => p[0] === b);
+      if (step < 0 && reverseInsideBook) list = [...list].reverse();
+      list.forEach((p) => {
+        units.push({ b, s: p[1], e: p[3], v: p[4] });
+      });
+    } else if (mode === 'chapters') {
+      const chs = CHAPTER_VERSES[b];
+      const chList = chs.map((vCount, idx) => ({ b, ch: idx + 1, v: vCount }));
+      if (step < 0 && reverseInsideBook) chList.reverse();
+      chList.forEach((c) => {
+        units.push({ b: c.b, s: `${c.ch}:1`, e: `${c.ch}:${c.v}`, ch: c.ch, v: c.v });
+      });
     } else {
-      for (let ch = 1; ch <= bk.c; ch++) chapters.push({ b: bk.n, c: ch });
+      const chs = CHAPTER_VERSES[b];
+      const vList = [];
+      chs.forEach((vCount, idx) => {
+        const ch = idx + 1;
+        for (let vs = 1; vs <= vCount; vs++) {
+          vList.push({ b, s: `${ch}:${vs}`, e: `${ch}:${vs}`, v: 1 });
+        }
+      });
+      if (step < 0 && reverseInsideBook) vList.reverse();
+      units.push(...vList);
     }
   }
+  return units;
+}
 
-  const totalCh = chapters.length;
-  const days = Math.max(1, Math.min(totalDays, totalCh));
+function formatDaySlice(slice, mode) {
+  if (mode === 'chapters') {
+    const groups = [];
+    slice.forEach((u) => {
+      const last = groups[groups.length - 1];
+      if (last && last.b === u.b) last.chs.push(u.ch);
+      else groups.push({ b: u.b, chs: [u.ch] });
+    });
+    return groups.map((g) => {
+      const name = BOOK_NAMES[g.b];
+      return g.chs.length === 1 ? `${name} ${g.chs[0]}` : `${name} ${g.chs[0]}-${g.chs[g.chs.length - 1]}`;
+    }).join('; ');
+  }
+
+  // Para Perícopes e Versículos: agrupa blocos consecutivos do mesmo livro
+  const groups = [];
+  slice.forEach((u) => {
+    const last = groups[groups.length - 1];
+    if (last && last.b === u.b) {
+      last.e = u.e;
+    } else {
+      groups.push({ b: u.b, s: u.s, e: u.e });
+    }
+  });
+
+  return groups.map((g) => {
+    const name = BOOK_NAMES[g.b];
+    const [sc, sv] = g.s.split(':');
+    const [ec, ev] = g.e.split(':');
+    if (g.s === g.e) return `${name} ${g.s}`;
+    if (sc === ec) return `${name} ${sc}:${sv}-${ev}`;
+    return `${name} ${g.s}-${g.e}`;
+  }).join('; ');
+}
+
+function buildSmartSchedule(fromIdx, toIdx, startDateStr, requestedDays, mode, reverseInsideBook) {
+  const units = getRangeUnits(fromIdx, toIdx, mode, reverseInsideBook);
+  const M = units.length;
+  const N = Math.max(1, Math.min(requestedDays, M));
+  const totalV = units.reduce((acc, u) => acc + u.v, 0);
+
   const startDt = addDays(startDateStr, 0);
-  const endDt = addDays(startDateStr, days - 1);
+  const endDt = addDays(startDateStr, N - 1);
   const spansYears = startDt.getFullYear() !== endDt.getFullYear();
 
   const schedule = [];
-  let prevEnd = 0;
+  let idx = 0;
+  let cumV = 0;
 
-  for (let d = 1; d <= days; d++) {
-    const end = Math.round((d / days) * totalCh);
-    const slice = chapters.slice(prevEnd, end);
-    prevEnd = end;
+  for (let d = 1; d <= N; d++) {
+    const targetCum = (d / N) * totalV;
+    const remDays = N - d;
+    const maxEnd = M - remDays;
 
-    // Agrupar capítulos consecutivos do mesmo livro
-    const groups = [];
-    slice.forEach((item) => {
-      const last = groups[groups.length - 1];
-      if (last && last.b === item.b) last.chs.push(item.c);
-      else groups.push({ b: item.b, chs: [item.c] });
-    });
+    const slice = [];
+    // Sempre pega ao menos 1 unidade
+    slice.push(units[idx]);
+    cumV += units[idx].v;
+    idx++;
 
-    const desc = groups.map((g) => {
-      if (g.chs.length === 1) return `${g.b} ${g.chs[0]}`;
-      return `${g.b} ${g.chs[0]}-${g.chs[g.chs.length - 1]}`;
-    }).join('; ');
+    // Adiciona próximas unidades inteiras se isso deixar mais perto do alvo acumulado
+    while (idx < maxEnd) {
+      const nextV = cumV + units[idx].v;
+      if (Math.abs(nextV - targetCum) <= Math.abs(cumV - targetCum)) {
+        slice.push(units[idx]);
+        cumV = nextV;
+        idx++;
+      } else {
+        break;
+      }
+    }
 
-    const dt = addDays(startDateStr, d - 1);
     schedule.push({
       d,
-      date: formatDateBr(dt, spansYears),
-      desc
+      date: formatDateBr(addDays(startDateStr, d - 1), spansYears),
+      desc: formatDaySlice(slice, mode)
     });
   }
   return schedule;
@@ -211,7 +289,6 @@ function parseImportedText(text, startDateStr) {
   const trimmed = text.trim();
   if (!trimmed) return null;
 
-  // Tenta JSON primeiro
   if (trimmed.startsWith('[') || trimmed.startsWith('{')) {
     const parsed = JSON.parse(trimmed);
     const arr = Array.isArray(parsed) ? parsed : parsed.schedule;
@@ -228,23 +305,13 @@ function parseImportedText(text, startDateStr) {
     };
   }
 
-  // Formato texto (1 linha por dia)
   const lines = trimmed.split(/\r?\n/).map((l) => l.trim()).filter(Boolean);
   const schedule = lines.map((line, idx) => {
     const pipeIdx = line.indexOf('|');
     if (pipeIdx > 0) {
-      return {
-        d: idx + 1,
-        date: line.slice(0, pipeIdx).trim(),
-        desc: line.slice(pipeIdx + 1).trim()
-      };
+      return { d: idx + 1, date: line.slice(0, pipeIdx).trim(), desc: line.slice(pipeIdx + 1).trim() };
     }
-    const dt = addDays(startDateStr, idx);
-    return {
-      d: idx + 1,
-      date: formatDateBr(dt, false),
-      desc: line
-    };
+    return { d: idx + 1, date: formatDateBr(addDays(startDateStr, idx), false), desc: line };
   });
   return { title: '', subtitle: '', schedule };
 }
@@ -260,7 +327,7 @@ export function renderBiblia(container, rawData, onSave) {
     if (rerender) renderBiblia(container, data, onSave);
   };
 
-  // Topo + Seletor de planos
+  // Topo
   const top = document.createElement('div');
   top.className = 'mod-top';
   const titleWrap = document.createElement('div');
@@ -293,7 +360,7 @@ export function renderBiblia(container, rawData, onSave) {
   top.append(titleWrap, actions);
   container.appendChild(top);
 
-  // Barra de seleção de planos (quando há mais de 1 ou para ver arquivados)
+  // Seletor de planos
   if (data.plans.length > 1 || plan?.archived) {
     const planBar = document.createElement('div');
     planBar.className = 'bib-plan-bar';
@@ -306,22 +373,19 @@ export function renderBiblia(container, rawData, onSave) {
       if (p.id === plan.id) opt.selected = true;
       sel.appendChild(opt);
     });
-    sel.onchange = () => {
-      data.activePlanId = sel.value;
-      saveAll(true);
-    };
+    sel.onchange = () => { data.activePlanId = sel.value; saveAll(true); };
     planBar.appendChild(sel);
     container.appendChild(planBar);
   }
 
-  // PAINEL: NOVO PLANO (Gerador + Importador)
+  // PAINEL: NOVO PLANO
   if (showNewPanel) {
     const panel = document.createElement('div');
     panel.className = 'bib-panel';
 
     const tabs = document.createElement('div');
     tabs.className = 'tabs';
-    [['gen', '⚡ Gerador Automático'], ['imp', '📋 Importar Texto / JSON']].forEach(([k, lbl]) => {
+    [['gen', '⚡ Gerador Inteligente'], ['imp', '📋 Importar Texto / JSON']].forEach(([k, lbl]) => {
       const t = document.createElement('button');
       t.className = 'tab' + (newTab === k ? ' active' : '');
       t.textContent = lbl;
@@ -341,40 +405,42 @@ export function renderBiblia(container, rawData, onSave) {
 
       const rowBooks = document.createElement('div');
       rowBooks.className = 'edit-row';
-
       const selFrom = document.createElement('select');
       const selTo = document.createElement('select');
-      BIBLE_BOOKS.forEach((b, idx) => {
-        const o1 = document.createElement('option'); o1.value = idx; o1.textContent = `De: ${b.n}`;
-        const o2 = document.createElement('option'); o2.value = idx; o2.textContent = `Até: ${b.n}`;
+      BOOK_NAMES.forEach((n, idx) => {
+        const o1 = document.createElement('option'); o1.value = idx; o1.textContent = `De: ${n}`;
+        const o2 = document.createElement('option'); o2.value = idx; o2.textContent = `Até: ${n}`;
         selFrom.appendChild(o1); selTo.appendChild(o2);
       });
-      selFrom.value = '65'; // Apocalipse como exemplo rápido ou 0
-      selTo.value = '0';
-
+      selFrom.value = '0';
+      selTo.value = '65';
       rowBooks.append(selFrom, selTo);
+
+      const selMode = document.createElement('select');
+      [
+        ['pericope', '📖 Por Perícopes (não corta histórias no meio)'],
+        ['chapters', '📑 Por Capítulos (equilibrado por versículos)'],
+        ['verses', '🔢 Por Versículos (qualquer duração até no mesmo livro)']
+      ].forEach(([val, lbl]) => {
+        const o = document.createElement('option');
+        o.value = val; o.textContent = lbl;
+        selMode.appendChild(o);
+      });
 
       const rowConfig = document.createElement('div');
       rowConfig.className = 'edit-row';
-
       const inStart = document.createElement('input');
-      inStart.type = 'date';
-      inStart.value = todayIso;
-
+      inStart.type = 'date'; inStart.value = todayIso;
       const inDays = document.createElement('input');
-      inDays.type = 'number';
-      inDays.min = '1';
-      inDays.max = '1189';
-      inDays.value = '365';
-      inDays.placeholder = 'Qtd. de dias';
-
+      inDays.type = 'number'; inDays.min = '1'; inDays.max = '31102';
+      inDays.value = '365'; inDays.placeholder = 'Qtd. de dias';
       rowConfig.append(inStart, inDays);
 
       const revWrap = document.createElement('label');
       revWrap.className = 'bib-check-inline';
       const revCheck = document.createElement('input');
       revCheck.type = 'checkbox';
-      revWrap.append(revCheck, document.createTextNode('Quando for de trás para frente, inverter também os capítulos (ex.: 22→1)'));
+      revWrap.append(revCheck, document.createTextNode('Ordem inversa também dentro de cada livro (ex.: do fim para o começo)'));
 
       const preview = document.createElement('div');
       preview.className = 'sub';
@@ -382,19 +448,27 @@ export function renderBiblia(container, rawData, onSave) {
       const updatePreview = () => {
         const f = Number(selFrom.value);
         const t = Number(selTo.value);
-        const step = f <= t ? 1 : -1;
-        let totalCh = 0;
-        for (let i = f; step > 0 ? i <= t : i >= t; i += step) totalCh += BIBLE_BOOKS[i].c;
-        const d = Math.max(1, Number(inDays.value) || 1);
-        const actualD = Math.min(d, totalCh);
-        const avg = (totalCh / actualD).toFixed(1);
-        const dirText = f > t ? 'Ordem inversa' : 'Ordem normal';
+        const mode = selMode.value;
+        const units = getRangeUnits(f, t, mode, revCheck.checked);
+        const totalUnits = units.length;
+        const totalVerses = units.reduce((acc, u) => acc + u.v, 0);
+        const reqDays = Math.max(1, Number(inDays.value) || 1);
+        const actualD = Math.min(reqDays, totalUnits);
+
         revWrap.style.display = f > t ? 'flex' : 'none';
-        preview.textContent = `${dirText}: ${BIBLE_BOOKS[f].n} → ${BIBLE_BOOKS[t].n} · ${totalCh} capítulos em ${actualD} dias (~${avg} cap/dia)`;
+
+        const unitName = mode === 'pericope' ? 'perícopes' : mode === 'chapters' ? 'capítulos' : 'versículos';
+        const avgV = Math.round(totalVerses / actualD);
+        let msg = `${f > t ? 'Ordem inversa' : 'Ordem normal'}: ${BOOK_NAMES[f]} → ${BOOK_NAMES[t]} · ${totalUnits} ${unitName} (${totalVerses} vers.) · ~${avgV} vers./dia em ${actualD} dias.`;
+        if (reqDays > totalUnits) {
+          msg += ` ⚠️ Esse trecho tem no máximo ${totalUnits} ${unitName}; para ${reqDays} dias, troque para "Por Versículos".`;
+        }
+        preview.textContent = msg;
       };
 
       selFrom.onchange = updatePreview;
       selTo.onchange = updatePreview;
+      selMode.onchange = updatePreview;
       inDays.oninput = updatePreview;
       updatePreview();
 
@@ -404,14 +478,16 @@ export function renderBiblia(container, rawData, onSave) {
       createBtn.onclick = () => {
         const f = Number(selFrom.value);
         const t = Number(selTo.value);
+        const mode = selMode.value;
         const d = Math.max(1, Number(inDays.value) || 30);
-        const sched = buildGeneratedSchedule(f, t, inStart.value || todayIso, d, revCheck.checked);
-        const autoTitle = `${BIBLE_BOOKS[f].n} a ${BIBLE_BOOKS[t].n}`;
+        const sched = buildSmartSchedule(f, t, inStart.value || todayIso, d, mode, revCheck.checked);
+        const autoTitle = `${BOOK_NAMES[f]} a ${BOOK_NAMES[t]}`;
+        const modeLabel = mode === 'pericope' ? 'por perícopes' : mode === 'chapters' ? 'por capítulos' : 'por versículos';
         const id = uid();
         data.plans.unshift({
           id,
           title: inTitle.value.trim() || autoTitle,
-          subtitle: `${sched.length} dias · gerado automaticamente`,
+          subtitle: `${sched.length} dias · ${modeLabel}`,
           archived: false,
           schedule: sched,
           done: []
@@ -421,26 +497,25 @@ export function renderBiblia(container, rawData, onSave) {
         saveAll(true);
       };
 
-      form.append(inTitle, rowBooks, rowConfig, revWrap, preview, createBtn);
+      form.append(inTitle, rowBooks, selMode, rowConfig, revWrap, preview, createBtn);
       panel.appendChild(form);
     } else {
       const form = document.createElement('div');
       form.className = 'edit-form';
 
       const inTitle = document.createElement('input');
-      inTitle.placeholder = 'Nome do plano (ex.: Plano Litúrgico 2027)';
+      inTitle.placeholder = 'Nome do plano (ex.: Plano Cronológico 2027)';
 
       const inStart = document.createElement('input');
-      inStart.type = 'date';
-      inStart.value = todayIso;
+      inStart.type = 'date'; inStart.value = todayIso;
 
       const help = document.createElement('div');
       help.className = 'sub';
-      help.textContent = 'Cole um JSON ou 1 leitura por linha (ex.: "01/jan | Apocalipse 22-21" ou só a passagem):';
+      help.textContent = 'Cole um JSON ou 1 leitura por linha (ex.: "01/jan | Gênesis 1-3" ou só a passagem):';
 
       const ta = document.createElement('textarea');
       ta.rows = 6;
-      ta.placeholder = '01/jan | Apocalipse 22-21\n02/jan | Apocalipse 20-18\n03/jan | Apocalipse 17-15';
+      ta.placeholder = '01/jan | Apocalipse 22:1-21\n02/jan | Apocalipse 21:1-27';
 
       const impBtn = document.createElement('button');
       impBtn.className = 'btn primary full';
@@ -476,7 +551,7 @@ export function renderBiblia(container, rawData, onSave) {
     container.appendChild(panel);
   }
 
-  // PAINEL: EDIÇÃO DO PLANO ATIVO
+  // PAINEL: EDIÇÃO
   if (editMode && plan) {
     const edBox = document.createElement('div');
     edBox.className = 'bib-panel';
@@ -540,7 +615,7 @@ export function renderBiblia(container, rawData, onSave) {
 
   if (!plan) return;
 
-  // BARRA DE PROGRESSO
+  // PROGRESSO
   const tot = plan.schedule.length;
   const pct = tot ? Math.round((doneSet.size / tot) * 100) : 0;
   const prog = document.createElement('div');
@@ -577,15 +652,11 @@ export function renderBiblia(container, rawData, onSave) {
       const row = document.createElement('div');
       row.className = 'bib-card bib-edit-row';
       const inD = document.createElement('input');
-      inD.type = 'text';
-      inD.value = it.date;
-      inD.style.width = '86px';
+      inD.type = 'text'; inD.value = it.date; inD.style.width = '86px';
       inD.onchange = () => { it.date = inD.value.trim(); saveAll(false); };
 
       const inDesc = document.createElement('input');
-      inDesc.type = 'text';
-      inDesc.value = it.desc;
-      inDesc.style.flex = '1';
+      inDesc.type = 'text'; inDesc.value = it.desc; inDesc.style.flex = '1';
       inDesc.onchange = () => { it.desc = inDesc.value.trim(); saveAll(false); };
 
       row.append(inD, inDesc);
@@ -641,7 +712,7 @@ export function renderBiblia(container, rawData, onSave) {
       const ddmmyy = `${ddmm}/${String(now.getFullYear()).slice(-2)}`;
 
       const cards = [...container.querySelectorAll('.bib-card[data-day]')];
-      let target =
+      const target =
         cards.find((c) => c.dataset.date === ddmmyy) ||
         cards.find((c) => c.dataset.date === ddmm) ||
         cards.find((c) => !c.classList.contains('done')) ||
