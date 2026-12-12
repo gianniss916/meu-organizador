@@ -1,7 +1,7 @@
 import { db, loginEmail, logout, watchAuth, doc, onSnapshot, setDoc } from './firebase.js';
 import { renderBiblia, normalizeBibliaData, isBibliaEditing } from './biblia.js';
 import { renderLivros, getInitialLivrosData, isLivrosEditing } from './livros.js';
-import { normalizeOrgData } from './org-data.js';
+import { normalizeOrgData, todayIso } from './org-data.js';
 import { renderHoje, renderTarefas, renderCalendario, isTasksModalOpen } from './org-tasks-cal.js';
 import { renderHabitos, renderRotina, isHabitsEditing } from './org-habits-routine.js';
 import { renderPomodoro, setPomodoroTask } from './org-pomodoro.js';
@@ -15,7 +15,7 @@ const syncText = document.getElementById('syncText');
 const themeBtn = document.getElementById('themeBtn');
 const toastEl = document.getElementById('toast');
 const orgTabsEl = document.getElementById('orgTabs');
-const moduleSelect = document.getElementById('moduleSelect');
+const moduleNav = document.getElementById('moduleNav');
 
 let currentUser = null;
 let currentModule = 'org';
@@ -79,9 +79,22 @@ document.getElementById('loginForm').addEventListener('submit', async (e) => {
 
 document.getElementById('logoutBtn').onclick = () => logout();
 
+function countBibliaDone(raw) {
+  const b = normalizeBibliaData(raw);
+  return b.plans.reduce((acc, p) => acc + (p.done ? p.done.length : 0), 0);
+}
+
 async function saveModule(modName, payload, silent = false) {
   if (!currentUser) return;
+  const prevBibliaCount = modName === 'biblia' ? countBibliaDone(state.biblia) : 0;
   state[modName] = payload;
+
+  if (modName === 'biblia' && currentModule === 'biblia' && countBibliaDone(payload) > prevBibliaCount) {
+    state.org.bibleConfig.logs = state.org.bibleConfig.logs || {};
+    state.org.bibleConfig.logs[todayIso()] = true;
+    saveModule('org', state.org, true);
+  }
+
   setSyncStatus('warn', 'Salvando...');
   try {
     await setDoc(doc(db, 'users', currentUser.uid, 'modules', modName === 'org' ? 'organizer' : modName), {
@@ -119,8 +132,11 @@ function getOrgCtx() {
 }
 
 function renderCurrent() {
-  moduleSelect.value = currentModule;
+  moduleNav.querySelectorAll('.mod-nav-btn').forEach((b) => {
+    b.classList.toggle('active', b.dataset.mod === currentModule);
+  });
   orgTabsEl.classList.toggle('hidden', currentModule !== 'org');
+  moduleView.className = 'container ' + (currentModule === 'org' ? `mod-org tab-${currentOrgTab}` : `mod-${currentModule}`);
 
   if (currentModule === 'org') {
     orgTabsEl.querySelectorAll('.org-tab').forEach((b) => {
@@ -153,17 +169,19 @@ function renderCurrent() {
     moduleView.innerHTML = `
       <div class="soon-box">
         <h2>🎓 Faculdade (UEM)</h2>
-        <p class="sub">Próxima etapa! A lista "Faculdade (UEM)" já está conectada nas suas Tarefas, Agenda e Pomodoro.</p>
+        <p class="sub">Fica para a etapa final! A lista "Faculdade (UEM)" já está conectada nas suas Tarefas, Agenda e Pomodoro.</p>
       </div>
     `;
   }
 }
 
-moduleSelect.onchange = () => {
-  currentModule = moduleSelect.value;
-  renderCurrent();
-  window.scrollTo(0, 0);
-};
+moduleNav.querySelectorAll('.mod-nav-btn').forEach((btn) => {
+  btn.onclick = () => {
+    currentModule = btn.dataset.mod;
+    renderCurrent();
+    window.scrollTo(0, 0);
+  };
+});
 
 orgTabsEl.querySelectorAll('.org-tab').forEach((btn) => {
   btn.onclick = () => {
@@ -203,7 +221,9 @@ watchAuth((user) => {
   unsubs.push(onSnapshot(bibliaRef, (snap) => {
     state.biblia = normalizeBibliaData(snap.exists() ? snap.data() : null);
     if (currentModule === 'biblia' && !isBibliaEditing()) renderCurrent();
-    else if (currentModule === 'org' && currentOrgTab === 'hoje' && !isTasksModalOpen()) renderCurrent();
+    else if (currentModule === 'org' && (currentOrgTab === 'hoje' || currentOrgTab === 'habitos') && !isTasksModalOpen() && !isHabitsEditing()) {
+      renderCurrent();
+    }
   }));
 
   const livrosRef = doc(db, 'users', user.uid, 'modules', 'livros');
