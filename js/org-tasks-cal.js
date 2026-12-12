@@ -320,6 +320,10 @@ function makeTaskRow(org, task, opts, ctx) {
     dtSpan.className = task.dueDate < todayIso() && !task.done ? 'overdue-txt' : '';
     dtSpan.textContent = formatIsoBr(task.dueDate) + (task.dueTime ? ` ${task.dueTime}` : '');
     meta.appendChild(dtSpan);
+  } else if (task.dueTime) {
+    const tmSpan = document.createElement('span');
+    tmSpan.textContent = task.dueTime;
+    meta.appendChild(tmSpan);
   }
   if (task.repeat && task.repeat !== 'none') {
     const rp = document.createElement('span');
@@ -391,7 +395,7 @@ export function renderHoje(container, ctx) {
     return h.logs?.[yesterday] === undefined;
   });
   const yBible = getBibleInfoForDate(biblia, yesterday);
-  const showYBible = yBible && !yBible.done && !org.bibleConfig.dismissedYesterday?.[yesterday];
+  const showYBible = yBible && !yBible.done && org.bibleConfig.logs?.[yesterday] === undefined && !org.bibleConfig.dismissedYesterday?.[yesterday];
   const yBadHabits = org.habits.bad.filter((bh) => {
     const startDate = (bh.createdAt || bh.lastRelapseAt || today).slice(0, 10);
     return startDate <= yesterday && !bh.checkinLogs?.[yesterday];
@@ -450,10 +454,20 @@ export function renderHoje(container, ctx) {
       btns.className = 'checkin-btns';
       const bY = document.createElement('button');
       bY.className = 'btn mini primary'; bY.textContent = '✓ Sim';
-      bY.onclick = () => saveBiblia(toggleBibleDayInData(biblia, yBible.planId, yBible.d, true));
+      bY.onclick = () => {
+        org.bibleConfig.logs = org.bibleConfig.logs || {};
+        org.bibleConfig.logs[yesterday] = true;
+        saveBiblia(toggleBibleDayInData(biblia, yBible.planId, yBible.d, true));
+        saveOrg();
+      };
       const bN = document.createElement('button');
       bN.className = 'btn mini'; bN.textContent = '✗ Não';
-      bN.onclick = () => { org.bibleConfig.dismissedYesterday[yesterday] = true; saveOrg(); };
+      bN.onclick = () => {
+        org.bibleConfig.logs = org.bibleConfig.logs || {};
+        org.bibleConfig.logs[yesterday] = false;
+        org.bibleConfig.dismissedYesterday[yesterday] = true;
+        saveOrg();
+      };
       btns.append(bY, bN);
       r.append(lbl, btns);
       box.appendChild(r);
@@ -596,7 +610,9 @@ export function renderHoje(container, ctx) {
   const slottedIds = new Set();
   const todaySlots = org.routine.slots?.[today] || {};
   blocks.forEach((b) => (todaySlots[b.id] || []).forEach((tid) => slottedIds.add(tid)));
-  const unslottedTasks = todayTasks.filter((t) => !slottedIds.has(t.id));
+
+  const timedTasks = todayTasks.filter((t) => t.dueTime && !slottedIds.has(t.id));
+  const unslottedTasks = todayTasks.filter((t) => !t.dueTime && !slottedIds.has(t.id));
 
   const todayHabits = org.habits.good.filter((h) => {
     const days = Array.isArray(h.days) && h.days.length ? h.days : [0,1,2,3,4,5,6];
@@ -636,7 +652,13 @@ export function renderHoje(container, ctx) {
     row.className = 'bible-today-card' + (bibleToday.done ? ' done' : '');
     const cb = document.createElement('input');
     cb.type = 'checkbox'; cb.checked = bibleToday.done;
-    cb.onchange = () => saveBiblia(toggleBibleDayInData(biblia, bibleToday.planId, bibleToday.d, cb.checked));
+    cb.onchange = () => {
+      org.bibleConfig.logs = org.bibleConfig.logs || {};
+      if (cb.checked) org.bibleConfig.logs[today] = true;
+      else delete org.bibleConfig.logs[today];
+      saveBiblia(toggleBibleDayInData(biblia, bibleToday.planId, bibleToday.d, cb.checked));
+      saveOrg();
+    };
 
     const info = document.createElement('div');
     info.style.flex = '1';
@@ -645,7 +667,7 @@ export function renderHoje(container, ctx) {
     t1.textContent = `📖 Bíblia: ${bibleToday.desc}`;
     const t2 = document.createElement('div');
     t2.className = 'sub';
-    t2.textContent = `${bibleToday.planTitle.split('—')[0].trim()} · Dia ${bibleToday.d}`;
+    t2.textContent = `${bibleToday.planTitle.split('—')[0].trim()} · Dia ${bibleToday.d}` + (org.bibleConfig.time ? ` · ${org.bibleConfig.time}` : '');
     info.append(t1, t2);
 
     const selP = document.createElement('select');
@@ -662,6 +684,16 @@ export function renderHoje(container, ctx) {
     return row;
   };
 
+  // GRID PRINCIPAL DO HOJE (2 colunas no PC/Tablet)
+  const hojeGrid = document.createElement('div');
+  hojeGrid.className = 'hoje-grid';
+
+  const colMain = document.createElement('div');
+  colMain.className = 'hoje-col-main';
+
+  const colSide = document.createElement('div');
+  colSide.className = 'hoje-col-side';
+
   const timelineSec = document.createElement('section');
   timelineSec.className = 'hoje-section';
   const tlTitle = document.createElement('div');
@@ -670,22 +702,34 @@ export function renderHoje(container, ctx) {
   timelineSec.appendChild(tlTitle);
 
   const periods = [
-    { key: 'manha', label: '🌅 Manhã' },
-    { key: 'tarde', label: '☀️ Tarde' },
-    { key: 'noite', label: '🌙 Noite' }
+    { key: 'manha', label: '🌅 Manhã', endTime: '12:00' },
+    { key: 'tarde', label: '☀️ Tarde', endTime: '18:00' },
+    { key: 'noite', label: '🌙 Noite', endTime: '24:00' }
   ];
 
   let anyTimelineContent = false;
   periods.forEach((per) => {
     const pBlocks = blocks.filter((b) => getPeriodOfHour(b.start) === per.key);
+    const pTimedTasks = timedTasks.filter((t) => getPeriodOfHour(t.dueTime) === per.key);
     const pHabits = todayHabits.filter((h) => (h.period || 'qualquer') === per.key);
     const hasBible = bibleToday && biblePeriod === per.key;
 
-    if (!pBlocks.length && !pHabits.length && !hasBible) return;
+    if (!pBlocks.length && !pTimedTasks.length && !pHabits.length && !hasBible) return;
     anyTimelineContent = true;
 
+    const allDoneInPeriod =
+      pHabits.every((h) => !!h.logs?.[today]) &&
+      pTimedTasks.every((t) => t.done) &&
+      (!hasBible || bibleToday.done) &&
+      pBlocks.every((b) => {
+        const tids = todaySlots[b.id] || [];
+        return tids.every((id) => org.tasks.find((t) => t.id === id)?.done);
+      });
+
+    const isPastPeriod = nowTime >= per.endTime && allDoneInPeriod;
+
     const pWrap = document.createElement('div');
-    pWrap.className = 'period-group';
+    pWrap.className = 'period-group' + (isPastPeriod ? ' past-period' : '');
     const pHead = document.createElement('div');
     pHead.className = 'period-label';
     pHead.textContent = per.label;
@@ -698,20 +742,47 @@ export function renderHoje(container, ctx) {
       pWrap.appendChild(hStrip);
     }
 
-    pBlocks.forEach((b, idx) => {
-      if (idx > 0) {
-        const gap = timeToMin(b.start) - timeToMin(pBlocks[idx - 1].end);
-        if (gap >= 30) {
+    // Mescla blocos de rotina e tarefas com horário em ordem cronológica
+    const entries = [
+      ...pBlocks.map((b) => ({ type: 'block', start: b.start, data: b })),
+      ...pTimedTasks.map((t) => ({ type: 'task', start: t.dueTime, data: t }))
+    ].sort((a, b) => timeToMin(a.start) - timeToMin(b.start));
+
+    let lastBlockEnd = null;
+    entries.forEach((entry) => {
+      if (entry.type === 'task') {
+        const t = entry.data;
+        const wrap = document.createElement('div');
+        wrap.className = 'tl-timed-task' + (t.dueTime < nowTime && t.done ? ' past' : '');
+        wrap.appendChild(makeTaskRow(org, t, {
+          onSave: saveOrg,
+          onStartPomodoro: startPomodoro,
+          showSlotBtn: true,
+          iso: today
+        }, ctx));
+        pWrap.appendChild(wrap);
+        return;
+      }
+
+      const b = entry.data;
+      if (lastBlockEnd) {
+        const gap = timeToMin(b.start) - timeToMin(lastBlockEnd);
+        if (gap >= 30 && b.end > nowTime) {
           const free = document.createElement('div');
           free.className = 'free-slot';
-          free.textContent = `${pBlocks[idx - 1].end} – ${b.start} · Horário livre (${Math.floor(gap / 60)}h${gap % 60 ? gap % 60 + 'm' : ''})`;
+          free.textContent = `${lastBlockEnd} – ${b.start} · Horário livre (${Math.floor(gap / 60)}h${gap % 60 ? gap % 60 + 'm' : ''})`;
           pWrap.appendChild(free);
         }
       }
+      lastBlockEnd = b.end;
 
+      const slotTaskIds = todaySlots[b.id] || [];
+      const slotTasks = slotTaskIds.map((id) => org.tasks.find((t) => t.id === id)).filter(Boolean);
       const isNow = nowTime >= b.start && nowTime < b.end;
+      const isPast = b.end <= nowTime && slotTasks.every((t) => t.done);
+
       const bCard = document.createElement('div');
-      bCard.className = 'tl-block' + (isNow ? ' now' : '');
+      bCard.className = 'tl-block' + (isNow ? ' now' : '') + (isPast ? ' past' : '');
       bCard.style.borderLeftColor = b.color || 'var(--accent)';
 
       const bTop = document.createElement('div');
@@ -731,8 +802,6 @@ export function renderHoje(container, ctx) {
       }
       bCard.appendChild(bTop);
 
-      const slotTaskIds = todaySlots[b.id] || [];
-      const slotTasks = slotTaskIds.map((id) => org.tasks.find((t) => t.id === id)).filter(Boolean);
       if (slotTasks.length) {
         const listEl = document.createElement('div');
         listEl.className = 'tl-tasks';
@@ -745,7 +814,7 @@ export function renderHoje(container, ctx) {
           }, ctx));
         });
         bCard.appendChild(listEl);
-      } else if (b.kind === 'focus') {
+      } else if (b.kind === 'focus' && !isPast) {
         const hint = document.createElement('div');
         hint.className = 'sub';
         hint.style.fontSize = '12px';
@@ -768,7 +837,7 @@ export function renderHoje(container, ctx) {
     empty.textContent = 'Sua rotina deste dia está vazia — monte na aba 🗓️ Rotina para ver sua linha do tempo aqui.';
     timelineSec.appendChild(empty);
   }
-  container.appendChild(timelineSec);
+  colMain.appendChild(timelineSec);
 
   const tasksSec = document.createElement('section');
   tasksSec.className = 'hoje-section';
@@ -787,7 +856,7 @@ export function renderHoje(container, ctx) {
   if (!unslottedTasks.length) {
     const p = document.createElement('div');
     p.className = 'sub';
-    p.textContent = todayTasks.length ? 'Todas as tarefas de hoje já estão encaixadas na rotina!' : 'Nenhuma tarefa solta para hoje.';
+    p.textContent = todayTasks.length ? 'Todas as tarefas de hoje já estão na linha do dia!' : 'Nenhuma tarefa solta para hoje.';
     tasksSec.appendChild(p);
   } else {
     const sorted = [...unslottedTasks].sort((a, b) => (a.done - b.done) || ((b.priority || 0) - (a.priority || 0)));
@@ -800,7 +869,7 @@ export function renderHoje(container, ctx) {
       }, ctx));
     });
   }
-  container.appendChild(tasksSec);
+  colSide.appendChild(tasksSec);
 
   const flexHabits = todayHabits.filter((h) => (h.period || 'qualquer') === 'qualquer');
   const flexBible = bibleToday && biblePeriod === 'qualquer';
@@ -809,6 +878,7 @@ export function renderHoje(container, ctx) {
     hSec.className = 'hoje-section';
     const hT = document.createElement('div');
     hT.className = 'sec-title';
+    hT.style.marginBottom = '8px';
     hT.textContent = 'Hábitos do dia';
     hSec.appendChild(hT);
 
@@ -822,8 +892,11 @@ export function renderHoje(container, ctx) {
       const bc = renderBibleItem();
       if (bc) hSec.appendChild(bc);
     }
-    container.appendChild(hSec);
+    colSide.appendChild(hSec);
   }
+
+  hojeGrid.append(colMain, colSide);
+  container.appendChild(hojeGrid);
 }
 
 export function renderTarefas(container, ctx) {
@@ -1002,7 +1075,7 @@ export function renderCalendario(container, ctx) {
   rightBtns.style.cssText = 'display:flex; gap:6px;';
   const splitBtn = document.createElement('button');
   splitBtn.className = 'btn mini desktop-only' + (calSplit ? ' on' : '');
-  splitBtn.textContent = '◫ Lista ao lado';
+  splitBtn.textContent = '◫ Sem data';
   splitBtn.onclick = () => { calSplit = !calSplit; renderCalendario(container, ctx); };
 
   const addBtn = document.createElement('button');
@@ -1032,7 +1105,7 @@ export function renderCalendario(container, ctx) {
   container.appendChild(filterRow);
 
   const layout = document.createElement('div');
-  layout.className = 'cal-layout' + (calSplit ? ' split' : '');
+  layout.className = 'cal-layout' + (calSplit ? ' has-undated' : '');
 
   const calWrap = document.createElement('div');
   const grid = document.createElement('div');
@@ -1088,8 +1161,11 @@ export function renderCalendario(container, ctx) {
     cell.appendChild(pills);
     grid.appendChild(cell);
   }
-
   calWrap.appendChild(grid);
+  layout.appendChild(calWrap);
+
+  const sideCol = document.createElement('div');
+  sideCol.className = 'cal-side-col';
 
   const dayPanel = document.createElement('div');
   dayPanel.className = 'cal-day-panel';
@@ -1115,8 +1191,7 @@ export function renderCalendario(container, ctx) {
       dayPanel.appendChild(makeTaskRow(org, t, { onSave: saveOrg, onStartPomodoro: startPomodoro }, ctx));
     });
   }
-  calWrap.appendChild(dayPanel);
-  layout.appendChild(calWrap);
+  sideCol.appendChild(dayPanel);
 
   if (calSplit) {
     const side = document.createElement('div');
@@ -1147,8 +1222,9 @@ export function renderCalendario(container, ctx) {
         side.appendChild(r);
       });
     }
-    layout.appendChild(side);
+    sideCol.appendChild(side);
   }
 
+  layout.appendChild(sideCol);
   container.appendChild(layout);
 }
