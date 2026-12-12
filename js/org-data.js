@@ -4,7 +4,6 @@ export const WEEKDAYS_SHORT = ['Dom', 'Seg', 'Ter', 'Qua', 'Qui', 'Sex', 'Sáb']
 export const WEEKDAYS_FULL = ['Domingo', 'Segunda', 'Terça', 'Quarta', 'Quinta', 'Sexta', 'Sábado'];
 const MONTH_ABBR = ['jan', 'fev', 'mar', 'abr', 'mai', 'jun', 'jul', 'ago', 'set', 'out', 'nov', 'dez'];
 export const MONTH_NAMES = ['Janeiro', 'Fevereiro', 'Março', 'Abril', 'Maio', 'Junho', 'Julho', 'Agosto', 'Setembro', 'Outubro', 'Novembro', 'Dezembro'];
-
 export const LIST_COLORS = ['#8a5a3f', '#517e57', '#3b6e8c', '#c07a3e', '#8c4b6e', '#635994', '#5c6b73'];
 
 export function uid(prefix = 'id') {
@@ -65,7 +64,7 @@ export function getInitialOrgData() {
       slots: {}
     },
     habits: { good: [], bad: [] },
-    bibleConfig: { period: 'noite', time: '', dismissedYesterday: {} },
+    bibleConfig: { period: 'noite', time: '', logs: {}, dismissedYesterday: {} },
     pomodoro: { focusMin: 25, breakMin: 5, wakeLock: true, sound: true, sessions: [] },
     uemSubjects: []
   };
@@ -89,6 +88,7 @@ export function normalizeOrgData(raw) {
     bibleConfig: {
       period: raw.bibleConfig?.period || 'noite',
       time: raw.bibleConfig?.time || '',
+      logs: raw.bibleConfig?.logs || {},
       dismissedYesterday: raw.bibleConfig?.dismissedYesterday || {}
     },
     pomodoro: {
@@ -133,11 +133,9 @@ export function getBibleInfoForDate(rawBiblia, iso) {
   const doneSet = new Set(plan.done || []);
   const targets = isoToBibleDateStrings(iso);
   let item = plan.schedule.find((it) => targets.includes(it.date));
-  let isFallback = false;
 
   if (!item && iso === todayIso()) {
     item = plan.schedule.find((it) => !doneSet.has(it.d));
-    isFallback = true;
   }
   if (!item) return null;
   return {
@@ -146,8 +144,7 @@ export function getBibleInfoForDate(rawBiblia, iso) {
     d: item.d,
     date: item.date,
     desc: item.desc,
-    done: doneSet.has(item.d),
-    isFallback
+    done: doneSet.has(item.d)
   };
 }
 
