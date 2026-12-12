@@ -3,6 +3,7 @@ import {
   timeToMin, LIST_COLORS, MONTH_NAMES, WEEKDAYS_SHORT,
   nextRepeatIso, getBibleInfoForDate, toggleBibleDayInData, getDayRoutineBlocks
 } from './org-data.js';
+import { normalizeLivrosData } from './livros.js';
 
 let modalOpen = false;
 let taskView = 'hoje';
@@ -378,12 +379,15 @@ function makeTaskRow(org, task, opts, ctx) {
 }
 
 export function renderHoje(container, ctx) {
-  const { org, biblia, saveOrg, saveBiblia, startPomodoro, toast } = ctx;
+  const { org, biblia, livros, saveOrg, saveBiblia, startPomodoro, toast } = ctx;
   const today = todayIso();
   const yesterday = addDaysIso(today, -1);
   const yWd = isoToWeekday(yesterday);
   const tWd = isoToWeekday(today);
   const nowTime = nowHHMM();
+
+  const livrosData = normalizeLivrosData(livros);
+  const readingBooks = livrosData.books.filter((b) => b.status === 'reading');
 
   container.innerHTML = '';
 
@@ -396,12 +400,18 @@ export function renderHoje(container, ctx) {
   });
   const yBible = getBibleInfoForDate(biblia, yesterday);
   const showYBible = yBible && !yBible.done && org.bibleConfig.logs?.[yesterday] === undefined && !org.bibleConfig.dismissedYesterday?.[yesterday];
+
+  const showYBook = readingBooks.length > 0 &&
+    (org.bookConfig.startedAt || today) <= yesterday &&
+    org.bookConfig.logs?.[yesterday] === undefined &&
+    !org.bookConfig.dismissedYesterday?.[yesterday];
+
   const yBadHabits = org.habits.bad.filter((bh) => {
     const startDate = (bh.createdAt || bh.lastRelapseAt || today).slice(0, 10);
     return startDate <= yesterday && !bh.checkinLogs?.[yesterday];
   });
 
-  if (overdueTasks.length || yGoodHabits.length || showYBible || yBadHabits.length) {
+  if (overdueTasks.length || yGoodHabits.length || showYBible || showYBook || yBadHabits.length) {
     const box = document.createElement('section');
     box.className = 'checkin-box';
 
@@ -463,11 +473,27 @@ export function renderHoje(container, ctx) {
       const bN = document.createElement('button');
       bN.className = 'btn mini'; bN.textContent = '✗ Não';
       bN.onclick = () => {
-        org.bibleConfig.logs = org.bibleConfig.logs || {};
-        org.bibleConfig.logs[yesterday] = false;
         org.bibleConfig.dismissedYesterday[yesterday] = true;
         saveOrg();
       };
+      btns.append(bY, bN);
+      r.append(lbl, btns);
+      box.appendChild(r);
+    }
+
+    if (showYBook) {
+      const r = document.createElement('div');
+      r.className = 'checkin-row';
+      const lbl = document.createElement('span');
+      lbl.textContent = '📚 Leitura de livros ontem — você leu?';
+      const btns = document.createElement('div');
+      btns.className = 'checkin-btns';
+      const bY = document.createElement('button');
+      bY.className = 'btn mini primary'; bY.textContent = '✓ Sim';
+      bY.onclick = () => { org.bookConfig.logs[yesterday] = true; saveOrg(); };
+      const bN = document.createElement('button');
+      bN.className = 'btn mini'; bN.textContent = '✗ Não';
+      bN.onclick = () => { org.bookConfig.dismissedYesterday[yesterday] = true; saveOrg(); };
       btns.append(bY, bN);
       r.append(lbl, btns);
       box.appendChild(r);
@@ -621,6 +647,9 @@ export function renderHoje(container, ctx) {
 
   const bibleToday = getBibleInfoForDate(biblia, today);
   const biblePeriod = org.bibleConfig.period || 'noite';
+  const bookPeriod = org.bookConfig.period || 'noite';
+  const showBookToday = readingBooks.length > 0 || org.bookConfig.logs?.[today] === true;
+
   const getPeriodOfHour = (hhmm) => {
     const m = timeToMin(hhmm);
     if (m < 720) return 'manha';
@@ -684,7 +713,44 @@ export function renderHoje(container, ctx) {
     return row;
   };
 
-  // GRID PRINCIPAL DO HOJE (2 colunas no PC/Tablet)
+  const renderBookItem = () => {
+    if (!showBookToday) return null;
+    const done = !!org.bookConfig.logs?.[today];
+    const row = document.createElement('div');
+    row.className = 'bible-today-card' + (done ? ' done' : '');
+    const cb = document.createElement('input');
+    cb.type = 'checkbox'; cb.checked = done;
+    cb.onchange = () => {
+      org.bookConfig.logs = org.bookConfig.logs || {};
+      if (cb.checked) org.bookConfig.logs[today] = true;
+      else delete org.bookConfig.logs[today];
+      saveOrg();
+    };
+
+    const info = document.createElement('div');
+    info.style.flex = '1';
+    const t1 = document.createElement('div');
+    t1.className = 'task-title';
+    t1.textContent = '📚 Leitura de Livros';
+    const t2 = document.createElement('div');
+    t2.className = 'sub';
+    t2.textContent = readingBooks.length ? readingBooks.map((b) => b.title).join(' · ') : 'Leitura registrada hoje';
+    info.append(t1, t2);
+
+    const selP = document.createElement('select');
+    selP.className = 'mini-sel';
+    [['manha', 'Manhã'], ['tarde', 'Tarde'], ['noite', 'Noite'], ['qualquer', 'Solto']].forEach(([v, l]) => {
+      const o = document.createElement('option');
+      o.value = v; o.textContent = l;
+      if (bookPeriod === v) o.selected = true;
+      selP.appendChild(o);
+    });
+    selP.onchange = () => { org.bookConfig.period = selP.value; saveOrg(); };
+
+    row.append(cb, info, selP);
+    return row;
+  };
+
   const hojeGrid = document.createElement('div');
   hojeGrid.className = 'hoje-grid';
 
@@ -713,18 +779,17 @@ export function renderHoje(container, ctx) {
     const pTimedTasks = timedTasks.filter((t) => getPeriodOfHour(t.dueTime) === per.key);
     const pHabits = todayHabits.filter((h) => (h.period || 'qualquer') === per.key);
     const hasBible = bibleToday && biblePeriod === per.key;
+    const hasBook = showBookToday && bookPeriod === per.key;
 
-    if (!pBlocks.length && !pTimedTasks.length && !pHabits.length && !hasBible) return;
+    if (!pBlocks.length && !pTimedTasks.length && !pHabits.length && !hasBible && !hasBook) return;
     anyTimelineContent = true;
 
     const allDoneInPeriod =
       pHabits.every((h) => !!h.logs?.[today]) &&
       pTimedTasks.every((t) => t.done) &&
       (!hasBible || bibleToday.done) &&
-      pBlocks.every((b) => {
-        const tids = todaySlots[b.id] || [];
-        return tids.every((id) => org.tasks.find((t) => t.id === id)?.done);
-      });
+      (!hasBook || !!org.bookConfig.logs?.[today]) &&
+      pBlocks.every((b) => (todaySlots[b.id] || []).every((id) => org.tasks.find((t) => t.id === id)?.done));
 
     const isPastPeriod = nowTime >= per.endTime && allDoneInPeriod;
 
@@ -742,7 +807,6 @@ export function renderHoje(container, ctx) {
       pWrap.appendChild(hStrip);
     }
 
-    // Mescla blocos de rotina e tarefas com horário em ordem cronológica
     const entries = [
       ...pBlocks.map((b) => ({ type: 'block', start: b.start, data: b })),
       ...pTimedTasks.map((t) => ({ type: 'task', start: t.dueTime, data: t }))
@@ -828,6 +892,10 @@ export function renderHoje(container, ctx) {
       const bc = renderBibleItem();
       if (bc) pWrap.appendChild(bc);
     }
+    if (hasBook) {
+      const bkc = renderBookItem();
+      if (bkc) pWrap.appendChild(bkc);
+    }
     timelineSec.appendChild(pWrap);
   });
 
@@ -873,7 +941,8 @@ export function renderHoje(container, ctx) {
 
   const flexHabits = todayHabits.filter((h) => (h.period || 'qualquer') === 'qualquer');
   const flexBible = bibleToday && biblePeriod === 'qualquer';
-  if (flexHabits.length || flexBible) {
+  const flexBook = showBookToday && bookPeriod === 'qualquer';
+  if (flexHabits.length || flexBible || flexBook) {
     const hSec = document.createElement('section');
     hSec.className = 'hoje-section';
     const hT = document.createElement('div');
@@ -891,6 +960,10 @@ export function renderHoje(container, ctx) {
     if (flexBible) {
       const bc = renderBibleItem();
       if (bc) hSec.appendChild(bc);
+    }
+    if (flexBook) {
+      const bkc = renderBookItem();
+      if (bkc) hSec.appendChild(bkc);
     }
     colSide.appendChild(hSec);
   }
