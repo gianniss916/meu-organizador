@@ -1,6 +1,6 @@
 import { db, loginEmail, logout, watchAuth, doc, onSnapshot, setDoc } from './firebase.js';
 import { renderBiblia, normalizeBibliaData, isBibliaEditing } from './biblia.js';
-import { renderLivros, getInitialLivrosData, isLivrosEditing } from './livros.js';
+import { renderLivros, normalizeLivrosData, getInitialLivrosData, isLivrosEditing } from './livros.js';
 import { normalizeOrgData, todayIso } from './org-data.js';
 import { renderHoje, renderTarefas, renderCalendario, isTasksModalOpen } from './org-tasks-cal.js';
 import { renderHabitos, renderRotina, isHabitsEditing } from './org-habits-routine.js';
@@ -8,6 +8,7 @@ import { renderPomodoro, setPomodoroTask } from './org-pomodoro.js';
 
 const authView = document.getElementById('authView');
 const appView = document.getElementById('appView');
+const topbarEl = document.querySelector('.topbar');
 const moduleView = document.getElementById('moduleView');
 const topTitle = document.getElementById('topTitle');
 const syncDot = document.getElementById('syncDot');
@@ -27,6 +28,20 @@ const state = {
   livros: getInitialLivrosData(),
   org: normalizeOrgData(null)
 };
+
+// Topo inteligente estilo Instagram (esconde ao descer, volta ao puxar para cima)
+let lastScrollY = window.scrollY;
+window.addEventListener('scroll', () => {
+  const y = window.scrollY;
+  if (y <= 50) {
+    topbarEl.classList.remove('nav-hidden');
+  } else if (y > lastScrollY + 8 && y > 110) {
+    topbarEl.classList.add('nav-hidden');
+  } else if (lastScrollY - y > 6) {
+    topbarEl.classList.remove('nav-hidden');
+  }
+  lastScrollY = y;
+}, { passive: true });
 
 let toastTimer;
 function toast(msg) {
@@ -112,6 +127,7 @@ function getOrgCtx() {
   return {
     org: state.org,
     biblia: state.biblia,
+    livros: state.livros,
     saveOrg: () => {
       renderCurrent();
       saveModule('org', state.org);
@@ -132,6 +148,7 @@ function getOrgCtx() {
 }
 
 function renderCurrent() {
+  topbarEl.classList.remove('nav-hidden');
   moduleNav.querySelectorAll('.mod-nav-btn').forEach((b) => {
     b.classList.toggle('active', b.dataset.mod === currentModule);
   });
@@ -163,7 +180,16 @@ function renderCurrent() {
     renderBiblia(moduleView, state.biblia, (d) => saveModule('biblia', d));
   } else if (currentModule === 'livros') {
     topTitle.textContent = 'Livros';
-    renderLivros(moduleView, state.livros, (d) => saveModule('livros', d));
+    renderLivros(
+      moduleView,
+      state.livros,
+      (d) => saveModule('livros', d),
+      () => {
+        state.org.bookConfig.logs = state.org.bookConfig.logs || {};
+        state.org.bookConfig.logs[todayIso()] = true;
+        saveModule('org', state.org, true);
+      }
+    );
   } else {
     topTitle.textContent = 'Faculdade (UEM)';
     moduleView.innerHTML = `
@@ -228,13 +254,14 @@ watchAuth((user) => {
 
   const livrosRef = doc(db, 'users', user.uid, 'modules', 'livros');
   unsubs.push(onSnapshot(livrosRef, (snap) => {
-    if (snap.exists() && Array.isArray(snap.data().cycles)) {
-      state.livros = { cycles: snap.data().cycles };
-    } else {
-      state.livros = getInitialLivrosData();
+    state.livros = normalizeLivrosData(snap.exists() ? snap.data() : null);
+    if (!snap.exists() || snap.data().version !== 2) {
       setDoc(livrosRef, { ...state.livros, updatedAt: Date.now() }).catch(() => {});
     }
     if (currentModule === 'livros' && !isLivrosEditing()) renderCurrent();
+    else if (currentModule === 'org' && (currentOrgTab === 'hoje' || currentOrgTab === 'habitos') && !isTasksModalOpen() && !isHabitsEditing()) {
+      renderCurrent();
+    }
   }));
 
   currentModule = 'org';
