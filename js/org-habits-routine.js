@@ -3,6 +3,7 @@ import {
   timeToMin, minToTime, WEEKDAYS_SHORT, WEEKDAYS_FULL, MONTH_NAMES, LIST_COLORS,
   getBibleInfoForDate, toggleBibleDayInData
 } from './org-data.js';
+import { normalizeLivrosData } from './livros.js';
 
 let habitsEditing = false;
 let routineSelectedDay = new Date().getDay();
@@ -29,7 +30,7 @@ function nowLocalInputStr() {
   return `${d.getFullYear()}-${pad(d.getMonth() + 1)}-${pad(d.getDate())}T${pad(d.getHours())}:${pad(d.getMinutes())}`;
 }
 
-function openBibleHabitModal(org, onSave) {
+function openConfigHabitModal(titleText, cfg, onSave) {
   habitsEditing = true;
   const backdrop = document.createElement('div');
   backdrop.className = 'modal-backdrop';
@@ -39,7 +40,7 @@ function openBibleHabitModal(org, onSave) {
   backdrop.onclick = (e) => { if (e.target === backdrop) close(); };
 
   const title = document.createElement('h2');
-  title.textContent = '📖 Hábito: Leitura da Bíblia';
+  title.textContent = titleText;
 
   const row = document.createElement('div');
   row.className = 'edit-row';
@@ -48,11 +49,11 @@ function openBibleHabitModal(org, onSave) {
   [['manha', '🌅 Manhã'], ['tarde', '☀️ Tarde'], ['noite', '🌙 Noite'], ['qualquer', 'Qualquer hora']].forEach(([v, l]) => {
     const o = document.createElement('option');
     o.value = v; o.textContent = l;
-    if ((org.bibleConfig.period || 'noite') === v) o.selected = true;
+    if ((cfg.period || 'noite') === v) o.selected = true;
     selP.appendChild(o);
   });
   const inTime = document.createElement('input');
-  inTime.type = 'time'; inTime.className = 'inp'; inTime.value = org.bibleConfig.time || '';
+  inTime.type = 'time'; inTime.className = 'inp'; inTime.value = cfg.time || '';
   row.append(selP, inTime);
 
   const foot = document.createElement('div');
@@ -63,8 +64,8 @@ function openBibleHabitModal(org, onSave) {
   const save = document.createElement('button');
   save.type = 'button'; save.className = 'btn primary'; save.textContent = 'Salvar';
   save.onclick = () => {
-    org.bibleConfig.period = selP.value;
-    org.bibleConfig.time = inTime.value;
+    cfg.period = selP.value;
+    cfg.time = inTime.value;
     close(); onSave();
   };
   foot.append(cancel, save);
@@ -97,7 +98,7 @@ function openHabitModal(org, existing, onSave) {
   title.textContent = isNew ? 'Novo Bom Hábito' : 'Editar Hábito';
 
   const inName = document.createElement('input');
-  inName.className = 'inp'; inName.placeholder = 'Ex.: Ler 20 min, Treinar, Creatina...';
+  inName.className = 'inp'; inName.placeholder = 'Ex.: Treinar, Creatina, Beber água...';
   inName.value = h.title;
 
   const row = document.createElement('div');
@@ -250,16 +251,17 @@ function buildHabitCard(opts) {
   top.append(info, btns);
   card.appendChild(top);
 
+  // Fita dos últimos 7 dias: binário (Verde = feito | Normal = não marcado)
   const strip = document.createElement('div');
   strip.className = 'hab-7days';
   for (let i = 6; i >= 0; i--) {
     const dIso = addDaysIso(today, -i);
     const wd = WEEKDAYS_SHORT[isoToWeekday(dIso)];
-    const val = logs?.[dIso];
+    const done = logs?.[dIso] === true;
     const cell = document.createElement('button');
-    cell.className = 'hab-day-btn' + (val === true ? ' done' : val === false ? ' miss' : '') + (i === 0 ? ' today' : '');
+    cell.className = 'hab-day-btn' + (done ? ' done' : '') + (i === 0 ? ' today' : '');
     cell.innerHTML = `<span>${wd[0]}</span><b>${dIso.slice(8)}</b>`;
-    cell.onclick = () => onToggleDate(dIso, 'cycle');
+    cell.onclick = () => onToggleDate(dIso);
     strip.appendChild(cell);
   }
   card.appendChild(strip);
@@ -285,12 +287,12 @@ function buildHabitCard(opts) {
     for (let i = 0; i < first; i++) g.appendChild(document.createElement('div'));
     for (let d = 1; d <= totalD; d++) {
       const dIso = `${habitCalCursor.y}-${String(habitCalCursor.m + 1).padStart(2, '0')}-${String(d).padStart(2, '0')}`;
-      const val = logs?.[dIso];
+      const done = logs?.[dIso] === true;
       const b = document.createElement('button');
-      b.className = 'hab-cal-day' + (val === true ? ' done' : val === false ? ' miss' : '');
+      b.className = 'hab-cal-day' + (done ? ' done' : '');
       b.textContent = String(d);
       b.disabled = dIso > today;
-      b.onclick = () => onToggleDate(dIso, 'toggle');
+      b.onclick = () => onToggleDate(dIso);
       g.appendChild(b);
     }
     calBox.appendChild(g);
@@ -300,14 +302,14 @@ function buildHabitCard(opts) {
 }
 
 export function renderHabitos(container, ctx) {
-  const { org, biblia, saveOrg, saveBiblia } = ctx;
+  const { org, biblia, livros, saveOrg, saveBiblia } = ctx;
   const today = todayIso();
   if (badTicker) { clearInterval(badTicker); badTicker = null; }
   container.innerHTML = '';
 
   const gHead = document.createElement('div');
   gHead.className = 'sec-head';
-  gHead.innerHTML = '<div><h1>Bons Hábitos</h1><div class="sub">Toque nos últimos dias ou abra o calendário para ajustar dias esquecidos</div></div>';
+  gHead.innerHTML = '<div><h1>Bons Hábitos</h1><div class="sub">Toque para marcar ou ajustar dias anteriores</div></div>';
   const addG = document.createElement('button');
   addG.className = 'btn primary';
   addG.textContent = '+ Bom Hábito';
@@ -318,7 +320,7 @@ export function renderHabitos(container, ctx) {
   const gridGood = document.createElement('div');
   gridGood.className = 'habits-grid';
 
-  // Card especial: Leitura da Bíblia como Hábito
+  // 1. Hábito especial: Bíblia
   org.bibleConfig.logs = org.bibleConfig.logs || {};
   const bibleToday = getBibleInfoForDate(biblia, today);
   if (bibleToday?.done && org.bibleConfig.logs[today] !== true) {
@@ -330,25 +332,20 @@ export function renderHabitos(container, ctx) {
   }
   const bibPct = Math.round((bibDone21 / 21) * 100);
   const bibPLbl = { manha: 'Manhã', tarde: 'Tarde', noite: 'Noite', qualquer: 'Qualquer hora' }[org.bibleConfig.period || 'noite'];
+
   gridGood.appendChild(buildHabitCard({
     id: '__biblia__',
     title: '📖 Leitura da Bíblia',
     subtitle: `${bibPLbl}${org.bibleConfig.time ? ' · ' + org.bibleConfig.time : ''} · Últimos 21 dias: ${bibDone21}/21 (${bibPct}%)`,
     logs: org.bibleConfig.logs,
     today,
-    onEdit: () => openBibleHabitModal(org, saveOrg),
+    onEdit: () => openConfigHabitModal('📖 Hábito: Leitura da Bíblia', org.bibleConfig, saveOrg),
     rerender: () => renderHabitos(container, ctx),
-    onToggleDate: (dIso, mode) => {
+    onToggleDate: (dIso) => {
       const logs = org.bibleConfig.logs;
-      let newState;
-      if (mode === 'cycle') {
-        if (logs[dIso] === true) { logs[dIso] = false; newState = false; }
-        else if (logs[dIso] === false) { delete logs[dIso]; newState = false; }
-        else { logs[dIso] = true; newState = true; }
-      } else {
-        if (logs[dIso] === true) { delete logs[dIso]; newState = false; }
-        else { logs[dIso] = true; newState = true; }
-      }
+      const newState = logs[dIso] !== true;
+      if (newState) logs[dIso] = true;
+      else delete logs[dIso];
       if (dIso === today && bibleToday) {
         saveBiblia(toggleBibleDayInData(biblia, bibleToday.planId, bibleToday.d, newState));
       }
@@ -356,6 +353,34 @@ export function renderHabitos(container, ctx) {
     }
   }));
 
+  // 2. Hábito especial: Leitura de Livros
+  org.bookConfig.logs = org.bookConfig.logs || {};
+  const readingBooks = normalizeLivrosData(livros).books.filter((b) => b.status === 'reading');
+  let bkDone21 = 0;
+  for (let i = 0; i < 21; i++) {
+    if (org.bookConfig.logs[addDaysIso(today, -i)] === true) bkDone21++;
+  }
+  const bkPct = Math.round((bkDone21 / 21) * 100);
+  const bkPLbl = { manha: 'Manhã', tarde: 'Tarde', noite: 'Noite', qualquer: 'Qualquer hora' }[org.bookConfig.period || 'noite'];
+  const readingNames = readingBooks.length ? ` (${readingBooks.map((b) => b.title).slice(0, 2).join(', ')})` : '';
+
+  gridGood.appendChild(buildHabitCard({
+    id: '__livros__',
+    title: '📚 Leitura de Livros' + readingNames,
+    subtitle: `${bkPLbl}${org.bookConfig.time ? ' · ' + org.bookConfig.time : ''} · Últimos 21 dias: ${bkDone21}/21 (${bkPct}%)`,
+    logs: org.bookConfig.logs,
+    today,
+    onEdit: () => openConfigHabitModal('📚 Hábito: Leitura de Livros', org.bookConfig, saveOrg),
+    rerender: () => renderHabitos(container, ctx),
+    onToggleDate: (dIso) => {
+      const logs = org.bookConfig.logs;
+      if (logs[dIso] === true) delete logs[dIso];
+      else logs[dIso] = true;
+      saveOrg();
+    }
+  }));
+
+  // 3. Hábitos personalizados
   org.habits.good.forEach((h) => {
     let scheduled = 0, completed = 0;
     const daysSet = new Set(h.days || [0,1,2,3,4,5,6]);
@@ -364,7 +389,7 @@ export function renderHabitos(container, ctx) {
       if (h.createdAt && dIso < h.createdAt) continue;
       if (daysSet.has(isoToWeekday(dIso))) {
         scheduled++;
-        if (h.logs?.[dIso]) completed++;
+        if (h.logs?.[dIso] === true) completed++;
       }
     }
     const pct = scheduled ? Math.round((completed / scheduled) * 100) : 0;
@@ -378,16 +403,10 @@ export function renderHabitos(container, ctx) {
       today,
       onEdit: () => openHabitModal(org, h, saveOrg),
       rerender: () => renderHabitos(container, ctx),
-      onToggleDate: (dIso, mode) => {
+      onToggleDate: (dIso) => {
         if (!h.logs) h.logs = {};
-        if (mode === 'cycle') {
-          if (h.logs[dIso] === true) h.logs[dIso] = false;
-          else if (h.logs[dIso] === false) delete h.logs[dIso];
-          else h.logs[dIso] = true;
-        } else {
-          if (h.logs[dIso] === true) delete h.logs[dIso];
-          else h.logs[dIso] = true;
-        }
+        if (h.logs[dIso] === true) delete h.logs[dIso];
+        else h.logs[dIso] = true;
         saveOrg();
       }
     }));
@@ -494,7 +513,6 @@ function openRoutineBlockModal(org, dayIdx, existing, defaultStart, onSave) {
     color: LIST_COLORS[0]
   };
 
-  // Descobre quais dias têm esse bloco (se fizer parte de uma série)
   const initialDays = new Set([dayIdx]);
   if (existing?.seriesId) {
     for (let d = 0; d < 7; d++) {
@@ -517,7 +535,7 @@ function openRoutineBlockModal(org, dayIdx, existing, defaultStart, onSave) {
 
   const inTitle = document.createElement('input');
   inTitle.className = 'inp';
-  inTitle.placeholder = 'Ex.: Aula UEM, Estudo, Treino, Igreja...';
+  inTitle.placeholder = 'Ex.: Dormir, Aula UEM, Estudo, Treino...';
   inTitle.value = blk.title;
 
   const rowT = document.createElement('div');
@@ -528,14 +546,13 @@ function openRoutineBlockModal(org, dayIdx, existing, defaultStart, onSave) {
 
   const selKind = document.createElement('select');
   selKind.className = 'inp';
-  [['fixed', 'Compromisso fixo (Aula, Treino, Igreja)'], ['focus', 'Bloco de Estudo / Foco (para encaixar tarefas)']].forEach(([v, l]) => {
+  [['fixed', 'Compromisso fixo (Dormir, Aula, Treino)'], ['focus', 'Bloco de Estudo / Foco (para encaixar tarefas)']].forEach(([v, l]) => {
     const o = document.createElement('option');
     o.value = v; o.textContent = l;
     if (blk.kind === v) o.selected = true;
     selKind.appendChild(o);
   });
 
-  // Seletor múltiplo de dias da semana
   const wdHead = document.createElement('div');
   wdHead.className = 'sec-head';
   wdHead.style.margin = '2px 0';
@@ -661,13 +678,88 @@ function openRoutineBlockModal(org, dayIdx, existing, defaultStart, onSave) {
   inTitle.focus();
 }
 
+// Comprime faixas de horas onde todos os dias visíveis são contínuos e idênticos
+function buildCompressedBands(weekly, colsToShow, minHour, maxHour) {
+  const sigAtHour = (h) => {
+    return colsToShow.map((dIdx) => {
+      const blocks = weekly[String(dIdx)] || [];
+      const hStart = h * 60;
+      const hEnd = (h + 1) * 60;
+      const hasBoundaryInside = blocks.some((b) => {
+        const s = timeToMin(b.start), e = timeToMin(b.end);
+        return (s > hStart && s < hEnd) || (e > hStart && e < hEnd);
+      });
+      if (hasBoundaryInside) return `SPLIT:${h}`;
+      const active = blocks
+        .filter((b) => timeToMin(b.start) <= hStart && timeToMin(b.end) >= hEnd)
+        .map((b) => `${b.title}|${b.start}|${b.end}`)
+        .sort()
+        .join(',');
+      return active || 'FREE';
+    }).join('||');
+  };
+
+  const hourSigs = [];
+  for (let h = minHour; h < maxHour; h++) {
+    hourSigs.push({ h, sig: sigAtHour(h) });
+  }
+
+  const HOUR_PX = 52;
+  const COMP_PX = 38;
+  const bands = [];
+  let i = 0;
+
+  while (i < hourSigs.length) {
+    const cur = hourSigs[i];
+    if (cur.sig.startsWith('SPLIT:')) {
+      bands.push({ startMin: cur.h * 60, endMin: (cur.h + 1) * 60, pxHeight: HOUR_PX, compressed: false });
+      i++;
+      continue;
+    }
+    let j = i + 1;
+    while (j < hourSigs.length && hourSigs[j].sig === cur.sig) j++;
+    const runLen = j - i;
+    if (runLen >= 2) {
+      bands.push({
+        startMin: cur.h * 60,
+        endMin: hourSigs[j - 1].h * 60 + 60,
+        pxHeight: COMP_PX,
+        compressed: true
+      });
+      i = j;
+    } else {
+      bands.push({ startMin: cur.h * 60, endMin: (cur.h + 1) * 60, pxHeight: HOUR_PX, compressed: false });
+      i++;
+    }
+  }
+
+  let accY = 0;
+  bands.forEach((b) => {
+    b.topY = accY;
+    accY += b.pxHeight;
+  });
+  return { bands, totalHeight: accY };
+}
+
+function mapMinToY(min, bands) {
+  for (const b of bands) {
+    if (min <= b.startMin) return b.topY;
+    if (min <= b.endMin) {
+      const ratio = (min - b.startMin) / (b.endMin - b.startMin);
+      return b.topY + ratio * b.pxHeight;
+    }
+  }
+  const last = bands[bands.length - 1];
+  return last ? last.topY + last.pxHeight : 0;
+}
+
 export function renderRotina(container, ctx) {
   const { org, saveOrg } = ctx;
   container.innerHTML = '';
 
   const top = document.createElement('div');
   top.className = 'mod-top';
-  top.innerHTML = '<div><h1>Rotina Semanal</h1><div class="sub">Grade padrão por dia (altura proporcional à duração)</div></div>';
+  top.innerHTML = '<div><h1>Rotina Semanal</h1><div class="sub">Faixas iguais contínuas são comprimidas automaticamente</div></div>';
 
   const btns = document.createElement('div');
   btns.style.cssText = 'display:flex; gap:6px; flex-wrap:wrap;';
@@ -704,11 +796,10 @@ export function renderRotina(container, ctx) {
     minHour = Math.min(minHour, Math.floor(timeToMin(b.start) / 60));
     maxHour = Math.max(maxHour, Math.ceil(timeToMin(b.end) / 60));
   });
-  const PX_PER_MIN = 0.72;
-  const totalHeight = (maxHour - minHour) * 60 * PX_PER_MIN;
 
   const isDesktop = window.innerWidth >= 740;
   const colsToShow = (isDesktop || routineMobileWeek) ? [0, 1, 2, 3, 4, 5, 6] : [routineSelectedDay];
+  const { bands, totalHeight } = buildCompressedBands(org.routine.weekly, colsToShow, minHour, maxHour);
 
   const scroller = document.createElement('div');
   scroller.className = 'routine-scroll';
@@ -724,13 +815,16 @@ export function renderRotina(container, ctx) {
   const thBody = document.createElement('div');
   thBody.className = 'routine-times-body';
   thBody.style.height = `${totalHeight}px`;
-  for (let h = minHour; h <= maxHour; h++) {
+
+  bands.forEach((b) => {
     const mark = document.createElement('div');
-    mark.className = 'time-mark';
-    mark.style.top = `${(h - minHour) * 60 * PX_PER_MIN}px`;
-    mark.textContent = `${String(h).padStart(2, '0')}:00`;
+    mark.className = 'time-mark' + (b.compressed ? ' compressed' : '');
+    mark.style.top = `${b.topY}px`;
+    mark.textContent = b.compressed
+      ? `${minToTime(b.startMin)}–${minToTime(b.endMin)}`
+      : minToTime(b.startMin);
     thBody.appendChild(mark);
-  }
+  });
   timeCol.appendChild(thBody);
   grid.appendChild(timeCol);
 
@@ -746,36 +840,43 @@ export function renderRotina(container, ctx) {
     body.className = 'routine-col-body';
     body.style.height = `${totalHeight}px`;
 
-    for (let h = minHour; h < maxHour; h++) {
+    bands.forEach((band) => {
       const line = document.createElement('div');
-      line.className = 'hour-slot';
-      line.style.top = `${(h - minHour) * 60 * PX_PER_MIN}px`;
-      line.style.height = `${60 * PX_PER_MIN}px`;
-      line.onclick = () => openRoutineBlockModal(org, dIdx, null, `${String(h).padStart(2, '0')}:00`, saveOrg);
+      line.className = 'hour-slot' + (band.compressed ? ' compressed' : '');
+      line.style.top = `${band.topY}px`;
+      line.style.height = `${band.pxHeight}px`;
+      line.onclick = () => openRoutineBlockModal(org, dIdx, null, minToTime(band.startMin), saveOrg);
       body.appendChild(line);
-    }
+    });
 
     const blocks = org.routine.weekly[String(dIdx)] || [];
     blocks.forEach((b) => {
       const sMin = timeToMin(b.start);
       const eMin = timeToMin(b.end);
-      const topPx = (sMin - minHour * 60) * PX_PER_MIN;
-      const hPx = Math.max(20, (eMin - sMin) * PX_PER_MIN);
+      const topPx = mapMinToY(sMin, bands);
+      const botPx = mapMinToY(eMin, bands);
+      const hPx = Math.max(24, botPx - topPx);
+      const isCompact = hPx < 42 || (eMin - sMin) <= 40;
 
       const el = document.createElement('button');
-      el.className = 'r-block' + (b.kind === 'focus' ? ' focus' : '');
+      el.className = 'r-block' + (isCompact ? ' compact' : '');
       el.style.top = `${topPx}px`;
       el.style.height = `${hPx}px`;
       el.style.background = (b.color || '#8a5a3f') + '26';
       el.style.borderLeft = `3px solid ${b.color || '#8a5a3f'}`;
 
-      const t1 = document.createElement('div');
-      t1.className = 'r-block-title';
-      t1.textContent = b.title;
-      const t2 = document.createElement('div');
-      t2.className = 'r-block-time';
-      t2.textContent = `${b.start}–${b.end}`;
-      el.append(t1, t2);
+      if (isCompact) {
+        el.textContent = `${b.start}–${b.end} · ${b.title}`;
+      } else {
+        const t1 = document.createElement('div');
+        t1.className = 'r-block-title';
+        t1.textContent = b.title;
+        const t2 = document.createElement('div');
+        t2.className = 'r-block-time';
+        t2.textContent = `${b.start}–${b.end}`;
+        el.append(t1, t2);
+      }
+
       el.onclick = (e) => { e.stopPropagation(); openRoutineBlockModal(org, dIdx, b, null, saveOrg); };
       body.appendChild(el);
     });
