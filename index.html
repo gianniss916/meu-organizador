@@ -44,18 +44,17 @@
           </div>
         </div>
         <div class="top-actions">
-          <div class="mod-switcher">
-            <select id="moduleSelect" aria-label="Trocar módulo">
-              <option value="org">📋 Organizador</option>
-              <option value="biblia">📖 Bíblia</option>
-              <option value="livros">📚 Livros</option>
-              <option value="faculdade">🎓 Faculdade (UEM)</option>
-            </select>
-          </div>
           <button id="themeBtn" class="btn icon-btn" title="Alternar tema">🌙</button>
           <button id="logoutBtn" class="btn" title="Sair da conta">Sair</button>
         </div>
       </div>
+
+      <nav id="moduleNav" class="mod-nav" aria-label="Módulos principais">
+        <button class="mod-nav-btn active" data-mod="org">📋 Organizador</button>
+        <button class="mod-nav-btn" data-mod="biblia">📖 Bíblia</button>
+        <button class="mod-nav-btn" data-mod="livros">📚 Livros</button>
+        <button class="mod-nav-btn" data-mod="faculdade">🎓 Faculdade</button>
+      </nav>
 
       <nav id="orgTabs" class="org-tabs">
         <button class="org-tab active" data-tab="hoje">☀️ Hoje</button>
