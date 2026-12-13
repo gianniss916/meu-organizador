@@ -343,3 +343,56 @@ body {
   .desktop-only { display: inline-flex; }
   .mobile-only { display: none; }
 }
+.container.mod-evolucao { max-width: 980px; }
+
+.theme-stat-row {
+  display: block;
+  width: 100%;
+  text-align: left;
+  font: inherit;
+  color: inherit;
+  background: var(--bg);
+  border: 1px solid var(--border);
+  border-radius: 10px;
+  padding: 9px 12px;
+  margin-bottom: 8px;
+  cursor: pointer;
+}
+.theme-stat-row:hover { border-color: var(--accent); background: var(--accent-light); }
+.theme-stat-top { display: flex; justify-content: space-between; align-items: center; gap: 8px; font-size: 13.5px; }
+.theme-stat-top span { font-size: 12.5px; color: var(--muted); }
+
+.evo-weight-form { display: grid; grid-template-columns: 1fr 1fr auto; gap: 8px; align-items: center; }
+@media (max-width: 520px) { .evo-weight-form { grid-template-columns: 1fr 1fr; } .evo-weight-form button { grid-column: span 2; } }
+
+.evo-svg { width: 100%; height: auto; display: block; color: var(--ink); }
+.svg-axis-lbl { font-size: 10.5px; fill: var(--muted); }
+.svg-ref-lbl { font-size: 10px; fill: var(--done); font-weight: 700; }
+
+.thermo-card {
+  border-radius: 12px;
+  padding: 14px 16px;
+  margin-bottom: 14px;
+  border: 1px solid var(--border);
+  background: var(--card);
+}
+.thermo-card.good { border-left: 5px solid var(--done); background: var(--card); }
+.thermo-card.warn { border-left: 5px solid #d49a3a; background: var(--card); }
+.thermo-card.neutral { border-left: 5px solid var(--accent); background: var(--card); }
+
+.photo-compare { display: grid; grid-template-columns: 1fr 1fr; gap: 10px; margin-top: 10px; }
+.photo-slot { display: grid; gap: 6px; text-align: center; }
+.photo-slot img, .photo-card img {
+  width: 100%;
+  max-height: 360px;
+  object-fit: cover;
+  border-radius: 10px;
+  background: var(--bg);
+}
+
+.photos-grid { display: grid; grid-template-columns: 1fr; gap: 12px; }
+@media (min-width: 640px) { .photos-grid { grid-template-columns: 1fr 1fr; } }
+@media (min-width: 960px) { .photos-grid { grid-template-columns: 1fr 1fr 1fr; } }
+
+.photo-card { background: var(--card); border: 1px solid var(--border); border-radius: 12px; padding: 10px; display: grid; gap: 8px; }
+.photo-meta { display: flex; justify-content: space-between; align-items: flex-start; gap: 8px; font-size: 13px; }
