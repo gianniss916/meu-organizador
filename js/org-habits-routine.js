@@ -1,9 +1,10 @@
 import {
-  uid, todayIso, addDaysIso, isoToWeekday,
+  uid, todayIso, addDaysIso, isoToWeekday, formatIsoBr,
   timeToMin, minToTime, WEEKDAYS_SHORT, WEEKDAYS_FULL, MONTH_NAMES, LIST_COLORS,
   getBibleInfoForDate, toggleBibleDayInData
 } from './org-data.js';
 import { normalizeLivrosData } from './livros.js';
+import { normalizeEvolucaoData, setWeightForDate } from './evolucao.js';
 
 let habitsEditing = false;
 let routineSelectedDay = new Date().getDay();
@@ -243,15 +244,18 @@ function buildHabitCard(opts) {
     expandedHabitCalId = expandedHabitCalId === id ? null : id;
     rerender();
   };
-  const edBtn = document.createElement('button');
-  edBtn.className = 'btn mini';
-  edBtn.textContent = 'Editar';
-  edBtn.onclick = onEdit;
-  btns.append(calBtn, edBtn);
+  if (onEdit) {
+    const edBtn = document.createElement('button');
+    edBtn.className = 'btn mini';
+    edBtn.textContent = 'Editar';
+    edBtn.onclick = onEdit;
+    btns.append(calBtn, edBtn);
+  } else {
+    btns.appendChild(calBtn);
+  }
   top.append(info, btns);
   card.appendChild(top);
 
-  // Fita dos últimos 7 dias: binário (Verde = feito | Normal = não marcado)
   const strip = document.createElement('div');
   strip.className = 'hab-7days';
   for (let i = 6; i >= 0; i--) {
@@ -302,7 +306,7 @@ function buildHabitCard(opts) {
 }
 
 export function renderHabitos(container, ctx) {
-  const { org, biblia, livros, saveOrg, saveBiblia } = ctx;
+  const { org, biblia, livros, evolucao, saveOrg, saveBiblia, saveEvo } = ctx;
   const today = todayIso();
   if (badTicker) { clearInterval(badTicker); badTicker = null; }
   container.innerHTML = '';
@@ -320,7 +324,7 @@ export function renderHabitos(container, ctx) {
   const gridGood = document.createElement('div');
   gridGood.className = 'habits-grid';
 
-  // 1. Hábito especial: Bíblia
+  // 1. Bíblia
   org.bibleConfig.logs = org.bibleConfig.logs || {};
   const bibleToday = getBibleInfoForDate(biblia, today);
   if (bibleToday?.done && org.bibleConfig.logs[today] !== true) {
@@ -353,7 +357,7 @@ export function renderHabitos(container, ctx) {
     }
   }));
 
-  // 2. Hábito especial: Leitura de Livros
+  // 2. Livros
   org.bookConfig.logs = org.bookConfig.logs || {};
   const readingBooks = normalizeLivrosData(livros).books.filter((b) => b.status === 'reading');
   let bkDone21 = 0;
@@ -380,7 +384,37 @@ export function renderHabitos(container, ctx) {
     }
   }));
 
-  // 3. Hábitos personalizados
+  // 3. Pesagem matinal (ligada direto em Evolução.weights)
+  const evoData = normalizeEvolucaoData(evolucao);
+  const wLogs = {};
+  evoData.weights.forEach((w) => { wLogs[w.date] = true; });
+  let wDone21 = 0;
+  for (let i = 0; i < 21; i++) {
+    if (wLogs[addDaysIso(today, -i)]) wDone21++;
+  }
+  const wPct = Math.round((wDone21 / 21) * 100);
+  gridGood.appendChild(buildHabitCard({
+    id: '__peso__',
+    title: '⚖️ Pesagem matinal',
+    subtitle: `Manhã · Últimos 21 dias: ${wDone21}/21 (${wPct}%)`,
+    logs: wLogs,
+    today,
+    onEdit: null,
+    rerender: () => renderHabitos(container, ctx),
+    onToggleDate: (dIso) => {
+      const cur = evoData.weights.find((w) => w.date === dIso);
+      const val = prompt(`Peso em ${formatIsoBr(dIso)} (kg) — deixe vazio para remover:`, cur ? cur.kg : '');
+      if (val === null) return;
+      if (!val.trim()) {
+        evoData.weights = evoData.weights.filter((w) => w.date !== dIso);
+        saveEvo(evoData);
+      } else {
+        saveEvo(setWeightForDate(evoData, dIso, val));
+      }
+    }
+  }));
+
+  // 4. Hábitos personalizados
   org.habits.good.forEach((h) => {
     let scheduled = 0, completed = 0;
     const daysSet = new Set(h.days || [0,1,2,3,4,5,6]);
@@ -678,7 +712,6 @@ function openRoutineBlockModal(org, dayIdx, existing, defaultStart, onSave) {
   inTitle.focus();
 }
 
-// Comprime faixas de horas onde todos os dias visíveis são contínuos e idênticos
 function buildCompressedBands(weekly, colsToShow, minHour, maxHour) {
   const sigAtHour = (h) => {
     return colsToShow.map((dIdx) => {
@@ -700,9 +733,7 @@ function buildCompressedBands(weekly, colsToShow, minHour, maxHour) {
   };
 
   const hourSigs = [];
-  for (let h = minHour; h < maxHour; h++) {
-    hourSigs.push({ h, sig: sigAtHour(h) });
-  }
+  for (let h = minHour; h < maxHour; h++) hourSigs.push({ h, sig: sigAtHour(h) });
 
   const HOUR_PX = 52;
   const COMP_PX = 38;
@@ -718,14 +749,8 @@ function buildCompressedBands(weekly, colsToShow, minHour, maxHour) {
     }
     let j = i + 1;
     while (j < hourSigs.length && hourSigs[j].sig === cur.sig) j++;
-    const runLen = j - i;
-    if (runLen >= 2) {
-      bands.push({
-        startMin: cur.h * 60,
-        endMin: hourSigs[j - 1].h * 60 + 60,
-        pxHeight: COMP_PX,
-        compressed: true
-      });
+    if (j - i >= 2) {
+      bands.push({ startMin: cur.h * 60, endMin: hourSigs[j - 1].h * 60 + 60, pxHeight: COMP_PX, compressed: true });
       i = j;
     } else {
       bands.push({ startMin: cur.h * 60, endMin: (cur.h + 1) * 60, pxHeight: HOUR_PX, compressed: false });
@@ -734,10 +759,7 @@ function buildCompressedBands(weekly, colsToShow, minHour, maxHour) {
   }
 
   let accY = 0;
-  bands.forEach((b) => {
-    b.topY = accY;
-    accY += b.pxHeight;
-  });
+  bands.forEach((b) => { b.topY = accY; accY += b.pxHeight; });
   return { bands, totalHeight: accY };
 }
 
@@ -745,8 +767,7 @@ function mapMinToY(min, bands) {
   for (const b of bands) {
     if (min <= b.startMin) return b.topY;
     if (min <= b.endMin) {
-      const ratio = (min - b.startMin) / (b.endMin - b.startMin);
-      return b.topY + ratio * b.pxHeight;
+      return b.topY + ((min - b.startMin) / (b.endMin - b.startMin)) * b.pxHeight;
     }
   }
   const last = bands[bands.length - 1];
