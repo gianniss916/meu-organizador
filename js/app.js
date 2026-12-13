@@ -1,6 +1,8 @@
 import { db, loginEmail, logout, watchAuth, doc, onSnapshot, setDoc } from './firebase.js';
+import { getDoc, deleteDoc } from 'https://www.gstatic.com/firebasejs/10.12.5/firebase-firestore.js';
 import { renderBiblia, normalizeBibliaData, isBibliaEditing } from './biblia.js';
 import { renderLivros, normalizeLivrosData, getInitialLivrosData, isLivrosEditing } from './livros.js';
+import { renderEvolucao, normalizeEvolucaoData, isEvolucaoEditing } from './evolucao.js';
 import { normalizeOrgData, todayIso } from './org-data.js';
 import { renderHoje, renderTarefas, renderCalendario, isTasksModalOpen } from './org-tasks-cal.js';
 import { renderHabitos, renderRotina, isHabitsEditing } from './org-habits-routine.js';
@@ -26,20 +28,16 @@ let unsubs = [];
 const state = {
   biblia: normalizeBibliaData(null),
   livros: getInitialLivrosData(),
+  evolucao: normalizeEvolucaoData(null),
   org: normalizeOrgData(null)
 };
 
-// Topo inteligente estilo Instagram (esconde ao descer, volta ao puxar para cima)
 let lastScrollY = window.scrollY;
 window.addEventListener('scroll', () => {
   const y = window.scrollY;
-  if (y <= 50) {
-    topbarEl.classList.remove('nav-hidden');
-  } else if (y > lastScrollY + 8 && y > 110) {
-    topbarEl.classList.add('nav-hidden');
-  } else if (lastScrollY - y > 6) {
-    topbarEl.classList.remove('nav-hidden');
-  }
+  if (y <= 50) topbarEl.classList.remove('nav-hidden');
+  else if (y > lastScrollY + 8 && y > 110) topbarEl.classList.add('nav-hidden');
+  else if (lastScrollY - y > 6) topbarEl.classList.remove('nav-hidden');
   lastScrollY = y;
 }, { passive: true });
 
@@ -128,6 +126,7 @@ function getOrgCtx() {
     org: state.org,
     biblia: state.biblia,
     livros: state.livros,
+    evolucao: state.evolucao,
     saveOrg: () => {
       renderCurrent();
       saveModule('org', state.org);
@@ -136,6 +135,16 @@ function getOrgCtx() {
       state.biblia = newBib;
       renderCurrent();
       saveModule('biblia', state.biblia);
+    },
+    saveEvo: (newEvo) => {
+      state.evolucao = newEvo;
+      renderCurrent();
+      saveModule('evolucao', state.evolucao);
+    },
+    openEvoTab: () => {
+      currentModule = 'evolucao';
+      renderCurrent();
+      window.scrollTo(0, 0);
     },
     startPomodoro: (task) => {
       setPomodoroTask(task);
@@ -190,6 +199,22 @@ function renderCurrent() {
         saveModule('org', state.org, true);
       }
     );
+  } else if (currentModule === 'evolucao') {
+    topTitle.textContent = 'Evolução Física';
+    renderEvolucao(moduleView, state.evolucao, {
+      saveEvo: (d) => {
+        state.evolucao = d;
+        renderCurrent();
+        saveModule('evolucao', state.evolucao);
+      },
+      savePhoto: (id, dataUrl) => setDoc(doc(db, 'users', currentUser.uid, 'photos', id), { dataUrl, at: Date.now() }),
+      loadPhoto: async (id) => {
+        const snap = await getDoc(doc(db, 'users', currentUser.uid, 'photos', id));
+        return snap.exists() ? snap.data().dataUrl : null;
+      },
+      deletePhoto: (id) => deleteDoc(doc(db, 'users', currentUser.uid, 'photos', id)),
+      toast
+    });
   } else {
     topTitle.textContent = 'Faculdade (UEM)';
     moduleView.innerHTML = `
@@ -235,33 +260,31 @@ watchAuth((user) => {
   const orgRef = doc(db, 'users', user.uid, 'modules', 'organizer');
   unsubs.push(onSnapshot(orgRef, (snap) => {
     state.org = normalizeOrgData(snap.exists() ? snap.data() : null);
-    if (!snap.exists()) {
-      setDoc(orgRef, { ...state.org, updatedAt: Date.now() }).catch(() => {});
-    }
-    if (currentModule === 'org' && currentOrgTab !== 'pomodoro' && !isTasksModalOpen() && !isHabitsEditing()) {
-      renderCurrent();
-    }
+    if (!snap.exists()) setDoc(orgRef, { ...state.org, updatedAt: Date.now() }).catch(() => {});
+    if (currentModule === 'org' && currentOrgTab !== 'pomodoro' && !isTasksModalOpen() && !isHabitsEditing()) renderCurrent();
   }));
 
   const bibliaRef = doc(db, 'users', user.uid, 'modules', 'biblia');
   unsubs.push(onSnapshot(bibliaRef, (snap) => {
     state.biblia = normalizeBibliaData(snap.exists() ? snap.data() : null);
     if (currentModule === 'biblia' && !isBibliaEditing()) renderCurrent();
-    else if (currentModule === 'org' && (currentOrgTab === 'hoje' || currentOrgTab === 'habitos') && !isTasksModalOpen() && !isHabitsEditing()) {
-      renderCurrent();
-    }
+    else if (currentModule === 'org' && (currentOrgTab === 'hoje' || currentOrgTab === 'habitos') && !isTasksModalOpen() && !isHabitsEditing()) renderCurrent();
   }));
 
   const livrosRef = doc(db, 'users', user.uid, 'modules', 'livros');
   unsubs.push(onSnapshot(livrosRef, (snap) => {
     state.livros = normalizeLivrosData(snap.exists() ? snap.data() : null);
-    if (!snap.exists() || snap.data().version !== 2) {
-      setDoc(livrosRef, { ...state.livros, updatedAt: Date.now() }).catch(() => {});
-    }
+    if (!snap.exists() || snap.data().version !== 2) setDoc(livrosRef, { ...state.livros, updatedAt: Date.now() }).catch(() => {});
     if (currentModule === 'livros' && !isLivrosEditing()) renderCurrent();
-    else if (currentModule === 'org' && (currentOrgTab === 'hoje' || currentOrgTab === 'habitos') && !isTasksModalOpen() && !isHabitsEditing()) {
-      renderCurrent();
-    }
+    else if (currentModule === 'org' && (currentOrgTab === 'hoje' || currentOrgTab === 'habitos') && !isTasksModalOpen() && !isHabitsEditing()) renderCurrent();
+  }));
+
+  const evoRef = doc(db, 'users', user.uid, 'modules', 'evolucao');
+  unsubs.push(onSnapshot(evoRef, (snap) => {
+    state.evolucao = normalizeEvolucaoData(snap.exists() ? snap.data() : null);
+    if (!snap.exists()) setDoc(evoRef, { ...state.evolucao, updatedAt: Date.now() }).catch(() => {});
+    if (currentModule === 'evolucao' && !isEvolucaoEditing()) renderCurrent();
+    else if (currentModule === 'org' && (currentOrgTab === 'hoje' || currentOrgTab === 'habitos') && !isTasksModalOpen() && !isHabitsEditing()) renderCurrent();
   }));
 
   currentModule = 'org';
