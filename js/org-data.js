@@ -66,6 +66,7 @@ export function getInitialOrgData() {
     habits: { good: [], bad: [] },
     bibleConfig: { period: 'noite', time: '', logs: {}, dismissedYesterday: {} },
     bookConfig: { period: 'noite', time: '', logs: {}, dismissedYesterday: {}, startedAt: todayIso() },
+    evoConfig: { weightPeriod: 'manha', photoDismissed: {}, startedAt: todayIso() },
     pomodoro: { focusMin: 25, breakMin: 5, wakeLock: true, sound: true, sessions: [] },
     uemSubjects: []
   };
@@ -98,6 +99,11 @@ export function normalizeOrgData(raw) {
       logs: raw.bookConfig?.logs || {},
       dismissedYesterday: raw.bookConfig?.dismissedYesterday || {},
       startedAt: raw.bookConfig?.startedAt || todayIso()
+    },
+    evoConfig: {
+      weightPeriod: raw.evoConfig?.weightPeriod || 'manha',
+      photoDismissed: raw.evoConfig?.photoDismissed || {},
+      startedAt: raw.evoConfig?.startedAt || todayIso()
     },
     pomodoro: {
       focusMin: Number(raw.pomodoro?.focusMin) || 25,
