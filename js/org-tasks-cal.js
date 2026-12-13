@@ -4,6 +4,7 @@ import {
   nextRepeatIso, getBibleInfoForDate, toggleBibleDayInData, getDayRoutineBlocks
 } from './org-data.js';
 import { normalizeLivrosData } from './livros.js';
+import { getEvolucaoStatusForDate, setWeightForDate } from './evolucao.js';
 
 let modalOpen = false;
 let taskView = 'hoje';
@@ -379,7 +380,7 @@ function makeTaskRow(org, task, opts, ctx) {
 }
 
 export function renderHoje(container, ctx) {
-  const { org, biblia, livros, saveOrg, saveBiblia, startPomodoro, toast } = ctx;
+  const { org, biblia, livros, evolucao, saveOrg, saveBiblia, saveEvo, openEvoTab, startPomodoro, toast } = ctx;
   const today = todayIso();
   const yesterday = addDaysIso(today, -1);
   const yWd = isoToWeekday(yesterday);
@@ -388,6 +389,8 @@ export function renderHoje(container, ctx) {
 
   const livrosData = normalizeLivrosData(livros);
   const readingBooks = livrosData.books.filter((b) => b.status === 'reading');
+  const evoToday = getEvolucaoStatusForDate(evolucao, today);
+  const evoYesterday = getEvolucaoStatusForDate(evolucao, yesterday);
 
   container.innerHTML = '';
 
@@ -406,12 +409,17 @@ export function renderHoje(container, ctx) {
     org.bookConfig.logs?.[yesterday] === undefined &&
     !org.bookConfig.dismissedYesterday?.[yesterday];
 
+  const showYPhoto = evoYesterday.isPhotoDay &&
+    !evoYesterday.hasPhotoOnDate &&
+    (org.evoConfig.startedAt || today) <= yesterday &&
+    !org.evoConfig.photoDismissed?.[yesterday];
+
   const yBadHabits = org.habits.bad.filter((bh) => {
     const startDate = (bh.createdAt || bh.lastRelapseAt || today).slice(0, 10);
     return startDate <= yesterday && !bh.checkinLogs?.[yesterday];
   });
 
-  if (overdueTasks.length || yGoodHabits.length || showYBible || showYBook || yBadHabits.length) {
+  if (overdueTasks.length || yGoodHabits.length || showYBible || showYBook || showYPhoto || yBadHabits.length) {
     const box = document.createElement('section');
     box.className = 'checkin-box';
 
@@ -472,10 +480,7 @@ export function renderHoje(container, ctx) {
       };
       const bN = document.createElement('button');
       bN.className = 'btn mini'; bN.textContent = '✗ Não';
-      bN.onclick = () => {
-        org.bibleConfig.dismissedYesterday[yesterday] = true;
-        saveOrg();
-      };
+      bN.onclick = () => { org.bibleConfig.dismissedYesterday[yesterday] = true; saveOrg(); };
       btns.append(bY, bN);
       r.append(lbl, btns);
       box.appendChild(r);
@@ -495,6 +500,24 @@ export function renderHoje(container, ctx) {
       bN.className = 'btn mini'; bN.textContent = '✗ Não';
       bN.onclick = () => { org.bookConfig.dismissedYesterday[yesterday] = true; saveOrg(); };
       btns.append(bY, bN);
+      r.append(lbl, btns);
+      box.appendChild(r);
+    }
+
+    if (showYPhoto) {
+      const r = document.createElement('div');
+      r.className = 'checkin-row';
+      const lbl = document.createElement('span');
+      lbl.textContent = '📸 Ontem era dia da foto semanal — esqueceu?';
+      const btns = document.createElement('div');
+      btns.className = 'checkin-btns';
+      const bGo = document.createElement('button');
+      bGo.className = 'btn mini primary'; bGo.textContent = 'Tirar agora';
+      bGo.onclick = () => { if (openEvoTab) openEvoTab('photos'); };
+      const bSk = document.createElement('button');
+      bSk.className = 'btn mini'; bSk.textContent = 'Pular';
+      bSk.onclick = () => { org.evoConfig.photoDismissed[yesterday] = true; saveOrg(); };
+      btns.append(bGo, bSk);
       r.append(lbl, btns);
       box.appendChild(r);
     }
@@ -649,6 +672,7 @@ export function renderHoje(container, ctx) {
   const biblePeriod = org.bibleConfig.period || 'noite';
   const bookPeriod = org.bookConfig.period || 'noite';
   const showBookToday = readingBooks.length > 0 || org.bookConfig.logs?.[today] === true;
+  const weightPeriod = org.evoConfig.weightPeriod || 'manha';
 
   const getPeriodOfHour = (hhmm) => {
     const m = timeToMin(hhmm);
@@ -673,6 +697,46 @@ export function renderHoje(container, ctx) {
     txt.textContent = (h.time ? `${h.time} · ` : '') + h.title;
     lbl.append(cb, txt);
     return lbl;
+  };
+
+  const renderWeightCard = () => {
+    const row = document.createElement('div');
+    row.className = 'bible-today-card' + (evoToday.todayWeight ? ' done' : '');
+    const icon = document.createElement('span');
+    icon.textContent = evoToday.todayWeight ? '✅' : '⚖️';
+    const info = document.createElement('div');
+    info.style.flex = '1';
+
+    if (evoToday.todayWeight) {
+      info.innerHTML = `<div class="task-title">Peso hoje: ${evoToday.todayWeight} kg</div><div class="sub">Registrado na Evolução</div>`;
+      const edB = document.createElement('button');
+      edB.className = 'btn mini'; edB.textContent = 'Alterar';
+      edB.onclick = () => {
+        const v = prompt('Novo peso de hoje (kg):', evoToday.todayWeight);
+        if (!v) return;
+        saveEvo(setWeightForDate(evolucao, today, v));
+      };
+      row.append(icon, info, edB);
+    } else {
+      const t1 = document.createElement('div');
+      t1.className = 'task-title';
+      t1.textContent = 'Pesagem matinal';
+      const wForm = document.createElement('div');
+      wForm.style.cssText = 'display:flex; gap:6px; margin-top:4px; align-items:center;';
+      const inp = document.createElement('input');
+      inp.type = 'number'; inp.step = '0.1'; inp.className = 'inp';
+      inp.style.width = '95px'; inp.placeholder = 'kg';
+      const btn = document.createElement('button');
+      btn.className = 'btn mini primary'; btn.textContent = 'Salvar';
+      btn.onclick = () => {
+        if (!inp.value) return;
+        saveEvo(setWeightForDate(evolucao, today, inp.value));
+      };
+      wForm.append(inp, btn);
+      info.append(t1, wForm);
+      row.append(icon, info);
+    }
+    return row;
   };
 
   const renderBibleItem = () => {
@@ -780,8 +844,9 @@ export function renderHoje(container, ctx) {
     const pHabits = todayHabits.filter((h) => (h.period || 'qualquer') === per.key);
     const hasBible = bibleToday && biblePeriod === per.key;
     const hasBook = showBookToday && bookPeriod === per.key;
+    const hasWeight = weightPeriod === per.key;
 
-    if (!pBlocks.length && !pTimedTasks.length && !pHabits.length && !hasBible && !hasBook) return;
+    if (!pBlocks.length && !pTimedTasks.length && !pHabits.length && !hasBible && !hasBook && !hasWeight) return;
     anyTimelineContent = true;
 
     const allDoneInPeriod =
@@ -789,6 +854,7 @@ export function renderHoje(container, ctx) {
       pTimedTasks.every((t) => t.done) &&
       (!hasBible || bibleToday.done) &&
       (!hasBook || !!org.bookConfig.logs?.[today]) &&
+      (!hasWeight || !!evoToday.todayWeight) &&
       pBlocks.every((b) => (todaySlots[b.id] || []).every((id) => org.tasks.find((t) => t.id === id)?.done));
 
     const isPastPeriod = nowTime >= per.endTime && allDoneInPeriod;
@@ -799,6 +865,8 @@ export function renderHoje(container, ctx) {
     pHead.className = 'period-label';
     pHead.textContent = per.label;
     pWrap.appendChild(pHead);
+
+    if (hasWeight) pWrap.appendChild(renderWeightCard());
 
     if (pHabits.length) {
       const hStrip = document.createElement('div');
@@ -906,6 +974,39 @@ export function renderHoje(container, ctx) {
     timelineSec.appendChild(empty);
   }
   colMain.appendChild(timelineSec);
+
+  if ((evoToday.isPhotoDay && !evoToday.hasPhotoOnDate) || evoToday.measureDue) {
+    const evoSec = document.createElement('section');
+    evoSec.className = 'hoje-section';
+    const eT = document.createElement('div');
+    eT.className = 'sec-title';
+    eT.style.marginBottom = '8px';
+    eT.textContent = 'Evolução hoje';
+    evoSec.appendChild(eT);
+
+    if (evoToday.isPhotoDay && !evoToday.hasPhotoOnDate) {
+      const r = document.createElement('div');
+      r.className = 'checkin-row';
+      r.style.marginBottom = '6px';
+      r.innerHTML = '<span>📸 Hoje é dia de foto semanal da evolução!</span>';
+      const b = document.createElement('button');
+      b.className = 'btn mini primary'; b.textContent = 'Abrir Fotos';
+      b.onclick = () => { if (openEvoTab) openEvoTab('photos'); };
+      r.appendChild(b);
+      evoSec.appendChild(r);
+    }
+    if (evoToday.measureDue) {
+      const r = document.createElement('div');
+      r.className = 'checkin-row';
+      r.innerHTML = '<span>📏 Completou o prazo das medidas corporais!</span>';
+      const b = document.createElement('button');
+      b.className = 'btn mini primary'; b.textContent = 'Registrar';
+      b.onclick = () => { if (openEvoTab) openEvoTab('measures'); };
+      r.appendChild(b);
+      evoSec.appendChild(r);
+    }
+    colSide.appendChild(evoSec);
+  }
 
   const tasksSec = document.createElement('section');
   tasksSec.className = 'hoje-section';
