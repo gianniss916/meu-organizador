@@ -28,10 +28,11 @@ const OLD_SEED = [
   { tipo: 'Ficção', eixo: 'Política & Social', titulo: 'Ilíada', autor: 'Homero', b: false, r: false }
 ];
 
-let activeTab = 'reading'; // 'reading' | 'library' | 'wishlist' | 'stats'
-let libStatusFilter = 'all'; // 'all' | 'read' | 'unread' | 'reading'
+let activeTab = 'reading';
+let libStatusFilter = 'all';
 let libThemeFilter = 'all';
 let libYearFilter = 'all';
+let sortMode = 'az'; // 'az' | 'za' | 'recent' | 'year' | 'manual'
 let searchText = '';
 let wishThemeFilter = 'all';
 let editingModal = false;
@@ -112,6 +113,60 @@ function countReadsInYear(book, year) {
   return (book.readYears || []).includes(year) ? 1 : 0;
 }
 
+function sortBooks(list) {
+  if (sortMode === 'recent' || sortMode === 'manual') return [...list];
+  if (sortMode === 'az') {
+    return [...list].sort((a, b) => a.title.localeCompare(b.title, 'pt-BR', { sensitivity: 'base' }));
+  }
+  if (sortMode === 'za') {
+    return [...list].sort((a, b) => b.title.localeCompare(a.title, 'pt-BR', { sensitivity: 'base' }));
+  }
+  if (sortMode === 'year') {
+    return [...list].sort((a, b) => {
+      const ya = Math.max(0, ...(a.readYears || [0]));
+      const yb = Math.max(0, ...(b.readYears || [0]));
+      if (yb !== ya) return yb - ya;
+      return a.title.localeCompare(b.title, 'pt-BR', { sensitivity: 'base' });
+    });
+  }
+  return [...list];
+}
+
+function moveBookInArray(data, bookId, dir) {
+  const idx = data.books.findIndex((b) => b.id === bookId);
+  if (idx < 0) return;
+  const targetStatus = data.books[idx].status;
+  let swapIdx = idx + dir;
+  while (swapIdx >= 0 && swapIdx < data.books.length) {
+    const st = data.books[swapIdx].status;
+    if (st === targetStatus || (targetStatus !== 'wishlist' && st !== 'wishlist')) {
+      [data.books[idx], data.books[swapIdx]] = [data.books[swapIdx], data.books[idx]];
+      return;
+    }
+    swapIdx += dir;
+  }
+}
+
+function makeSortSelect(onChange) {
+  const sel = document.createElement('select');
+  sel.className = 'inp';
+  sel.style.width = 'auto';
+  [
+    ['az', 'Ordem: A–Z'],
+    ['za', 'Ordem: Z–A'],
+    ['recent', 'Mais recentes'],
+    ['year', 'Por ano lido'],
+    ['manual', 'Personalizada (↑ ↓)']
+  ].forEach(([v, l]) => {
+    const o = document.createElement('option');
+    o.value = v; o.textContent = l;
+    if (sortMode === v) o.selected = true;
+    sel.appendChild(o);
+  });
+  sel.onchange = () => { sortMode = sel.value; onChange(); };
+  return sel;
+}
+
 function openBookModal(data, opts, onSave) {
   editingModal = true;
   const isNew = !opts.book;
@@ -166,7 +221,6 @@ function openBookModal(data, opts, onSave) {
   inTotalP.value = b.totalPages || '';
   rowStatus.append(selStatus, inTotalP);
 
-  // Histórico de leitura (vezes + anos)
   const rowHist = document.createElement('div');
   rowHist.className = 'edit-row';
   const inCount = document.createElement('input');
@@ -180,7 +234,6 @@ function openBookModal(data, opts, onSave) {
   inYears.value = (b.readYears || []).join(', ');
   rowHist.append(inCount, inYears);
 
-  // Seleção múltipla de temas
   const thLbl = document.createElement('div');
   thLbl.className = 'sub';
   thLbl.textContent = 'Temas (pode escolher vários):';
@@ -280,7 +333,7 @@ function openBatchImportModal(data, onSave) {
   const ta = document.createElement('textarea');
   ta.className = 'inp';
   ta.rows = 7;
-  ta.placeholder = 'Noites Brancas | Fiódor Dostoiévski | Clássicos, Ficção / Narrativa | 2025\nO Príncipe | Maquiavel | Política, Filosofia | Não lido';
+  ta.placeholder = 'Noites Brancas | Fiódor Dostoiévski | Clássicos, Ficção / Narrativa | 2025';
 
   const foot = document.createElement('div');
   foot.className = 'modal-foot';
@@ -373,7 +426,6 @@ export function renderLivros(container, rawData, onSave, onReadToday) {
   const libraryCount = data.books.filter((b) => b.status === 'library' || b.status === 'reading').length;
   const wishCount = data.books.filter((b) => b.status === 'wishlist').length;
 
-  // Topo
   const top = document.createElement('div');
   top.className = 'mod-top';
   top.innerHTML = `<div><h1>📚 Livros</h1><div class="sub">${libraryCount} na estante · ${readingCount} lendo agora · ${wishCount} na lista de compras</div></div>`;
@@ -394,7 +446,6 @@ export function renderLivros(container, rawData, onSave, onReadToday) {
   top.appendChild(topBtns);
   container.appendChild(top);
 
-  // Abas internas dos Livros
   const tabs = document.createElement('div');
   tabs.className = 'tabs';
   [
@@ -413,7 +464,7 @@ export function renderLivros(container, rawData, onSave, onReadToday) {
 
   // ============ ABA 1: LENDO AGORA ============
   if (activeTab === 'reading') {
-    const reading = data.books.filter((b) => b.status === 'reading');
+    const reading = sortBooks(data.books.filter((b) => b.status === 'reading'));
     if (!reading.length) {
       const box = document.createElement('div');
       box.className = 'soon-box';
@@ -421,6 +472,11 @@ export function renderLivros(container, rawData, onSave, onReadToday) {
       container.appendChild(box);
       return;
     }
+
+    const sortRow = document.createElement('div');
+    sortRow.style.cssText = 'display:flex; justify-content:flex-end; margin-bottom:10px;';
+    sortRow.appendChild(makeSortSelect(() => renderLivros(container, data, onSave, onReadToday)));
+    container.appendChild(sortRow);
 
     const grid = document.createElement('div');
     grid.className = 'books-grid';
@@ -448,7 +504,6 @@ export function renderLivros(container, rawData, onSave, onReadToday) {
       }
       card.append(bRow, titleDiv);
 
-      // Progresso de páginas (se tiver totalPages, ou campo livre)
       const progBox = document.createElement('div');
       progBox.className = 'book-prog-box';
 
@@ -534,6 +589,13 @@ export function renderLivros(container, rawData, onSave, onReadToday) {
       btnEdit.onclick = () => openBookModal(data, { book: b }, () => save(true));
 
       foot.append(btnReadToday, btnFinish, btnPause, btnEdit);
+      if (sortMode === 'manual') {
+        const up = document.createElement('button'); up.className = 'btn mini'; up.textContent = '↑';
+        up.onclick = () => { moveBookInArray(data, b.id, -1); save(true); };
+        const dn = document.createElement('button'); dn.className = 'btn mini'; dn.textContent = '↓';
+        dn.onclick = () => { moveBookInArray(data, b.id, 1); save(true); };
+        foot.append(up, dn);
+      }
       card.appendChild(foot);
       grid.appendChild(card);
     });
@@ -545,7 +607,6 @@ export function renderLivros(container, rawData, onSave, onReadToday) {
   if (activeTab === 'library') {
     const owned = data.books.filter((b) => b.status === 'library' || b.status === 'reading');
 
-    // Busca + Filtro de ano
     const searchRow = document.createElement('div');
     searchRow.className = 'lib-search-row';
     const inSearch = document.createElement('input');
@@ -566,10 +627,10 @@ export function renderLivros(container, rawData, onSave, onReadToday) {
       selYear.appendChild(o);
     });
     selYear.onchange = () => { libYearFilter = selYear.value; renderLivros(container, data, onSave, onReadToday); };
-    searchRow.append(inSearch, selYear);
+
+    searchRow.append(inSearch, selYear, makeSortSelect(() => renderLivros(container, data, onSave, onReadToday)));
     container.appendChild(searchRow);
 
-    // Filtros de Situação
     const stTabs = document.createElement('div');
     stTabs.className = 'tabs';
     stTabs.style.marginBottom = '8px';
@@ -582,7 +643,6 @@ export function renderLivros(container, rawData, onSave, onReadToday) {
     });
     container.appendChild(stTabs);
 
-    // Filtros de Tema
     const thTabs = document.createElement('div');
     thTabs.className = 'tabs';
     [['all', 'Todos os temas'], ...data.themes.map((t) => [t, t])].forEach(([k, lbl]) => {
@@ -600,7 +660,7 @@ export function renderLivros(container, rawData, onSave, onReadToday) {
     const renderOwnedList = () => {
       listWrap.innerHTML = '';
       const q = searchText.trim().toLowerCase();
-      const filtered = owned.filter((b) => {
+      const filtered = sortBooks(owned.filter((b) => {
         if (q && !b.title.toLowerCase().includes(q) && !(b.author || '').toLowerCase().includes(q)) return false;
         if (libStatusFilter === 'read' && !(b.readCount > 0)) return false;
         if (libStatusFilter === 'unread' && (b.readCount > 0 || b.status === 'reading')) return false;
@@ -608,7 +668,7 @@ export function renderLivros(container, rawData, onSave, onReadToday) {
         if (libThemeFilter !== 'all' && !(b.themes || []).includes(libThemeFilter)) return false;
         if (libYearFilter !== 'all' && !(b.readYears || []).includes(Number(libYearFilter))) return false;
         return true;
-      });
+      }));
 
       if (!filtered.length) {
         const emp = document.createElement('div');
@@ -676,6 +736,14 @@ export function renderLivros(container, rawData, onSave, onReadToday) {
         edBtn.onclick = () => openBookModal(data, { book: b }, () => save(true));
         foot.appendChild(edBtn);
 
+        if (sortMode === 'manual') {
+          const up = document.createElement('button'); up.className = 'btn mini'; up.textContent = '↑';
+          up.onclick = () => { moveBookInArray(data, b.id, -1); save(true); };
+          const dn = document.createElement('button'); dn.className = 'btn mini'; dn.textContent = '↓';
+          dn.onclick = () => { moveBookInArray(data, b.id, 1); save(true); };
+          foot.append(up, dn);
+        }
+
         card.append(bRow, titleDiv, stLine, foot);
         grid.appendChild(card);
       });
@@ -687,9 +755,18 @@ export function renderLivros(container, rawData, onSave, onReadToday) {
     return;
   }
 
-  // ============ ABA 3: QUERO TER (COMPRAS) ============
+  // ============ ABA 3: QUERO TER ============
   if (activeTab === 'wishlist') {
     const wish = data.books.filter((b) => b.status === 'wishlist');
+
+    const ctrlRow = document.createElement('div');
+    ctrlRow.className = 'lib-search-row';
+    const inSearch = document.createElement('input');
+    inSearch.className = 'inp';
+    inSearch.placeholder = '🔍 Buscar na lista de compras...';
+    inSearch.value = searchText;
+    ctrlRow.append(inSearch, makeSortSelect(() => renderLivros(container, data, onSave, onReadToday)));
+    container.appendChild(ctrlRow);
 
     const thTabs = document.createElement('div');
     thTabs.className = 'tabs';
@@ -702,57 +779,79 @@ export function renderLivros(container, rawData, onSave, onReadToday) {
     });
     container.appendChild(thTabs);
 
-    const filtered = wish.filter((b) => wishThemeFilter === 'all' || (b.themes || []).includes(wishThemeFilter));
-    if (!filtered.length) {
-      const emp = document.createElement('div');
-      emp.className = 'soon-box';
-      emp.innerHTML = '<div class="sub">Lista de desejos vazia!</div>';
-      container.appendChild(emp);
-      return;
-    }
+    const listWrap = document.createElement('div');
+    container.appendChild(listWrap);
 
-    const grid = document.createElement('div');
-    grid.className = 'books-grid';
-    filtered.forEach((b) => {
-      const card = document.createElement('div');
-      card.className = 'book-card';
+    const renderWishList = () => {
+      listWrap.innerHTML = '';
+      const q = searchText.trim().toLowerCase();
+      const filtered = sortBooks(wish.filter((b) => {
+        if (q && !b.title.toLowerCase().includes(q) && !(b.author || '').toLowerCase().includes(q)) return false;
+        if (wishThemeFilter !== 'all' && !(b.themes || []).includes(wishThemeFilter)) return false;
+        return true;
+      }));
 
-      const bRow = document.createElement('div');
-      bRow.className = 'badge-row';
-      (b.themes || []).forEach((t) => {
-        const sp = document.createElement('span');
-        sp.className = 'badge type';
-        sp.textContent = t;
-        bRow.appendChild(sp);
-      });
-
-      const titleDiv = document.createElement('div');
-      titleDiv.className = 'book-title';
-      titleDiv.appendChild(document.createTextNode(b.title));
-      if (b.author) {
-        const aSpan = document.createElement('span');
-        aSpan.className = 'author';
-        aSpan.textContent = ` — ${b.author}`;
-        titleDiv.appendChild(aSpan);
+      if (!filtered.length) {
+        const emp = document.createElement('div');
+        emp.className = 'soon-box';
+        emp.innerHTML = '<div class="sub">Nenhum livro na lista de desejos com esse filtro.</div>';
+        listWrap.appendChild(emp);
+        return;
       }
 
-      const foot = document.createElement('div');
-      foot.className = 'card-foot';
-      const boughtBtn = document.createElement('button');
-      boughtBtn.className = 'btn mini primary';
-      boughtBtn.textContent = '✓ Comprei (mover p/ Biblioteca)';
-      boughtBtn.onclick = () => { b.status = 'library'; save(true); };
+      const grid = document.createElement('div');
+      grid.className = 'books-grid';
+      filtered.forEach((b) => {
+        const card = document.createElement('div');
+        card.className = 'book-card';
 
-      const edBtn = document.createElement('button');
-      edBtn.className = 'btn mini';
-      edBtn.textContent = 'Editar';
-      edBtn.onclick = () => openBookModal(data, { book: b }, () => save(true));
+        const bRow = document.createElement('div');
+        bRow.className = 'badge-row';
+        (b.themes || []).forEach((t) => {
+          const sp = document.createElement('span');
+          sp.className = 'badge type';
+          sp.textContent = t;
+          bRow.appendChild(sp);
+        });
 
-      foot.append(boughtBtn, edBtn);
-      card.append(bRow, titleDiv, foot);
-      grid.appendChild(card);
-    });
-    container.appendChild(grid);
+        const titleDiv = document.createElement('div');
+        titleDiv.className = 'book-title';
+        titleDiv.appendChild(document.createTextNode(b.title));
+        if (b.author) {
+          const aSpan = document.createElement('span');
+          aSpan.className = 'author';
+          aSpan.textContent = ` — ${b.author}`;
+          titleDiv.appendChild(aSpan);
+        }
+
+        const foot = document.createElement('div');
+        foot.className = 'card-foot';
+        const boughtBtn = document.createElement('button');
+        boughtBtn.className = 'btn mini primary';
+        boughtBtn.textContent = '✓ Comprei (mover p/ Biblioteca)';
+        boughtBtn.onclick = () => { b.status = 'library'; save(true); };
+
+        const edBtn = document.createElement('button');
+        edBtn.className = 'btn mini';
+        edBtn.textContent = 'Editar';
+        edBtn.onclick = () => openBookModal(data, { book: b }, () => save(true));
+
+        foot.append(boughtBtn, edBtn);
+        if (sortMode === 'manual') {
+          const up = document.createElement('button'); up.className = 'btn mini'; up.textContent = '↑';
+          up.onclick = () => { moveBookInArray(data, b.id, -1); save(true); };
+          const dn = document.createElement('button'); dn.className = 'btn mini'; dn.textContent = '↓';
+          dn.onclick = () => { moveBookInArray(data, b.id, 1); save(true); };
+          foot.append(up, dn);
+        }
+        card.append(bRow, titleDiv, foot);
+        grid.appendChild(card);
+      });
+      listWrap.appendChild(grid);
+    };
+
+    inSearch.oninput = () => { searchText = inSearch.value; renderWishList(); };
+    renderWishList();
     return;
   }
 
@@ -777,7 +876,7 @@ export function renderLivros(container, rawData, onSave, onReadToday) {
     [`Páginas em ${curYear}`, `${pagesThisYear} pág.`],
     ['Páginas este mês', `${pagesThisMonth} pág.`],
     ['Total já lidos', `${totalReadsEver} leituras`],
-    ['Na estante', `${owned.length} livros`]
+    ['Na estante', `${owned.length} únicos`]
   ].forEach(([lbl, val]) => {
     const p = document.createElement('div');
     p.className = 'stat-pill';
@@ -786,7 +885,6 @@ export function renderLivros(container, rawData, onSave, onReadToday) {
   });
   container.appendChild(dashGrid);
 
-  // Meta Anual Opcional
   const goalBox = document.createElement('div');
   goalBox.className = 'bib-panel';
   if (data.goalYear > 0) {
@@ -822,23 +920,45 @@ export function renderLivros(container, rawData, onSave, onReadToday) {
   }
   container.appendChild(goalBox);
 
-  // Por Tema
+  // Por tema melhorado: explica total único + barra visual + clique abre Biblioteca filtrada
   const thBox = document.createElement('div');
   thBox.className = 'bib-panel';
-  thBox.innerHTML = '<div class="sec-title" style="margin-bottom:10px;">Por tema (na estante)</div>';
-  data.themes.forEach((th) => {
+  const thTitle = document.createElement('div');
+  thTitle.className = 'sec-title';
+  thTitle.textContent = `Por tema (estante: ${owned.length} livros únicos)`;
+  const thSub = document.createElement('div');
+  thSub.className = 'sub';
+  thSub.style.marginBottom = '12px';
+  thSub.textContent = 'Um livro com mais de um tema aparece em cada tema correspondente. Toque em um tema para filtrar na Biblioteca.';
+  thBox.append(thTitle, thSub);
+
+  const themeRows = data.themes.map((th) => {
     const inTheme = owned.filter((b) => (b.themes || []).includes(th));
     const readTheme = inTheme.filter((b) => b.readCount > 0).length;
-    if (!inTheme.length) return;
-    const row = document.createElement('div');
-    row.className = 'checkin-row';
-    row.style.marginBottom = '6px';
-    row.innerHTML = `<strong>${th}</strong><span>${readTheme} lidos · ${inTheme.length} na estante</span>`;
-    thBox.appendChild(row);
+    return { th, total: inTheme.length, read: readTheme };
+  }).filter((r) => r.total > 0).sort((a, b) => b.total - a.total);
+
+  themeRows.forEach((r) => {
+    const pct = owned.length ? Math.round((r.total / owned.length) * 100) : 0;
+    const btn = document.createElement('button');
+    btn.className = 'theme-stat-row';
+    btn.innerHTML = `
+      <div class="theme-stat-top">
+        <strong>${r.th}</strong>
+        <span>${r.read} lidos · ${r.total} na estante</span>
+      </div>
+      <div class="progress-bar"><div class="progress-fill" style="width:${pct}%"></div></div>
+    `;
+    btn.onclick = () => {
+      libThemeFilter = r.th;
+      libStatusFilter = 'all';
+      activeTab = 'library';
+      renderLivros(container, data, onSave, onReadToday);
+    };
+    thBox.appendChild(btn);
   });
   container.appendChild(thBox);
 
-  // Backup JSON
   const bkBox = document.createElement('div');
   bkBox.className = 'bib-panel';
   const expBtn = document.createElement('button');
