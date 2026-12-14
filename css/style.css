@@ -396,3 +396,19 @@ body {
 
 .photo-card { background: var(--card); border: 1px solid var(--border); border-radius: 12px; padding: 10px; display: grid; gap: 8px; }
 .photo-meta { display: flex; justify-content: space-between; align-items: flex-start; gap: 8px; font-size: 13px; }
+.container.mod-faculdade { max-width: 1120px; }
+
+.progress-fill.warn { background: #d49a3a; }
+.progress-fill.danger { background: var(--danger); }
+
+.uem-series-row { display: flex; gap: 6px; margin-bottom: 10px; flex-wrap: wrap; align-items: center; }
+.uem-subj-head { cursor: pointer; }
+.uem-abs-row { display: flex; align-items: flex-end; gap: 10px; margin-top: 10px; padding-top: 8px; border-top: 1px dashed var(--border); }
+.uem-subj-body { margin-top: 12px; padding-top: 12px; border-top: 1px solid var(--border); display: grid; gap: 10px; }
+.uem-stages { display: grid; gap: 8px; }
+.uem-stage-box { background: var(--bg); border: 1px solid var(--border); border-radius: 10px; padding: 10px; }
+.uem-eval-row { display: flex; gap: 6px; align-items: center; }
+.uem-topics-list { display: flex; flex-wrap: wrap; gap: 6px; margin-top: 8px; }
+
+.pomo-parking { display: flex; gap: 6px; margin-top: 12px; align-items: center; }
+.done-row { opacity: .6; }
