@@ -1,14 +1,20 @@
 import { uid, todayIso, addDaysIso } from './org-data.js';
+import { normalizeFaculdadeData, buildTodayStudyQueue } from './faculdade.js';
 
 let timerState = {
   phase: 'focus',
   running: false,
   remainingMs: 25 * 60 * 1000,
+  plannedMinutes: 25,
   endAt: null,
   intervalId: null,
   wakeLock: null,
   selectedTaskId: '',
-  selectedSubjectName: ''
+  selectedSubjectId: '',
+  selectedSubjectName: '',
+  selectedExamId: '',
+  selectedExamTitle: '',
+  skippedKeys: []
 };
 
 let activeMount = null;
@@ -63,7 +69,18 @@ document.addEventListener('visibilitychange', () => {
 
 export function setPomodoroTask(task) {
   timerState.selectedTaskId = task?.id || '';
-  if (task?.subjectId) timerState.selectedSubjectName = task.subjectId;
+  timerState.selectedSubjectId = task?.subjectId || '';
+  timerState.selectedSubjectName = '';
+  timerState.selectedExamId = '';
+  timerState.selectedExamTitle = '';
+}
+
+export function setPomodoroStudyBlock(bk) {
+  timerState.selectedTaskId = '';
+  timerState.selectedSubjectId = bk?.subjectId || '';
+  timerState.selectedSubjectName = bk?.subjectName || '';
+  timerState.selectedExamId = bk?.examId || '';
+  timerState.selectedExamTitle = bk?.examTitle || '';
 }
 
 function formatClock(ms) {
@@ -74,12 +91,36 @@ function formatClock(ms) {
 }
 
 export function renderPomodoro(container, ctx) {
-  const { org, saveOrg, toast } = ctx;
+  const { org, faculdade, saveOrg, sendToInbox, toast } = ctx;
   const cfg = org.pomodoro;
+  const fac = normalizeFaculdadeData(faculdade);
+  const activeSubjects = fac.subjects.filter((s) => s.series === fac.activeSeries);
+
   activeMount = { container, ctx };
 
   if (!timerState.running && timerState.remainingMs <= 0) {
-    timerState.remainingMs = (timerState.phase === 'focus' ? cfg.focusMin : cfg.breakMin) * 60000;
+    const mins = timerState.phase === 'focus' ? cfg.focusMin : cfg.breakMin;
+    timerState.remainingMs = mins * 60000;
+    timerState.plannedMinutes = mins;
+  }
+
+  // Fila Inteligente de Hoje (reordenada se houver itens pulados)
+  const queue = buildTodayStudyQueue(fac, org, cfg.focusMin);
+  const orderedBlocks = [
+    ...queue.blocks.filter((b) => !timerState.skippedKeys.includes(`${b.idx}-${b.subjectId}`)),
+    ...queue.blocks.filter((b) => timerState.skippedKeys.includes(`${b.idx}-${b.subjectId}`))
+  ];
+
+  // Auto-seleciona o próximo bloco da fila se nada estiver selecionado
+  if (!timerState.running && !timerState.selectedSubjectId && !timerState.selectedTaskId && orderedBlocks.length) {
+    const nextIdx = Math.min(queue.doneCount, orderedBlocks.length - 1);
+    const nextBk = orderedBlocks[nextIdx];
+    if (nextBk) {
+      timerState.selectedSubjectId = nextBk.subjectId;
+      timerState.selectedSubjectName = nextBk.subjectName;
+      timerState.selectedExamId = nextBk.examId || '';
+      timerState.selectedExamTitle = nextBk.examTitle || '';
+    }
   }
 
   container.innerHTML = '';
@@ -97,7 +138,9 @@ export function renderPomodoro(container, ctx) {
     b.onclick = () => {
       if (timerState.running) return;
       timerState.phase = p;
-      timerState.remainingMs = (p === 'focus' ? cfg.focusMin : cfg.breakMin) * 60000;
+      const mins = p === 'focus' ? cfg.focusMin : cfg.breakMin;
+      timerState.remainingMs = mins * 60000;
+      timerState.plannedMinutes = mins;
       renderPomodoro(container, ctx);
     };
     phaseRow.appendChild(b);
@@ -109,8 +152,30 @@ export function renderPomodoro(container, ctx) {
 
   const linkWrap = document.createElement('div');
   linkWrap.className = 'edit-form';
-  linkWrap.style.marginTop = '14px';
+  linkWrap.style.marginTop = '12px';
 
+  // Seletor de Matéria da UEM
+  const selSubj = document.createElement('select');
+  selSubj.className = 'inp';
+  const os0 = document.createElement('option');
+  os0.value = ''; os0.textContent = `Matéria UEM (${fac.activeSeries}ª Série): Nenhuma`;
+  selSubj.appendChild(os0);
+  activeSubjects.forEach((s) => {
+    const o = document.createElement('option');
+    o.value = s.id; o.textContent = `🎓 ${s.name}`;
+    if (timerState.selectedSubjectId === s.id) o.selected = true;
+    selSubj.appendChild(o);
+  });
+  selSubj.onchange = () => {
+    timerState.selectedSubjectId = selSubj.value;
+    const found = activeSubjects.find((s) => s.id === selSubj.value);
+    timerState.selectedSubjectName = found ? found.name : '';
+    timerState.selectedExamId = '';
+    timerState.selectedExamTitle = '';
+    renderPomodoro(container, ctx);
+  };
+
+  // Seletor de Tarefa
   const selTask = document.createElement('select');
   selTask.className = 'inp';
   const o0 = document.createElement('option');
@@ -124,13 +189,7 @@ export function renderPomodoro(container, ctx) {
   });
   selTask.onchange = () => { timerState.selectedTaskId = selTask.value; };
 
-  const inSubj = document.createElement('input');
-  inSubj.className = 'inp';
-  inSubj.placeholder = 'Matéria da faculdade (opcional, ex.: Bioquímica)';
-  inSubj.value = timerState.selectedSubjectName || '';
-  inSubj.onchange = () => { timerState.selectedSubjectName = inSubj.value.trim(); };
-
-  linkWrap.append(selTask, inSubj);
+  linkWrap.append(selSubj, selTask);
 
   const finishCycle = () => {
     clearInterval(timerState.intervalId);
@@ -141,24 +200,34 @@ export function renderPomodoro(container, ctx) {
     if (cfg.sound) playBeep();
     if (timerState.phase === 'focus') {
       const task = org.tasks.find((t) => t.id === timerState.selectedTaskId);
+      const minsDone = timerState.plannedMinutes || cfg.focusMin;
       cfg.sessions.unshift({
         id: uid('ps'),
         date: todayIso(),
-        minutes: cfg.focusMin,
+        minutes: minsDone,
         taskId: task?.id || '',
         taskTitle: task?.title || '',
+        subjectId: timerState.selectedSubjectId || '',
         subjectName: timerState.selectedSubjectName || '',
+        examId: timerState.selectedExamId || '',
+        examTitle: timerState.selectedExamTitle || '',
         at: Date.now()
       });
-      sendNotice('Pomodoro concluído!', `${cfg.focusMin} min de foco registrados.`);
-      toast(`+${cfg.focusMin} min registrados!`);
+      sendNotice('Pomodoro concluído!', `${minsDone} min de foco registrados.`);
+      toast(`+${minsDone} min registrados!`);
       timerState.phase = 'break';
       timerState.remainingMs = cfg.breakMin * 60000;
+      timerState.plannedMinutes = cfg.breakMin;
+      timerState.selectedSubjectId = '';
+      timerState.selectedSubjectName = '';
+      timerState.selectedExamId = '';
+      timerState.selectedExamTitle = '';
       saveOrg();
     } else {
-      sendNotice('Pausa encerrada!', 'Hora de voltar ao foco.');
+      sendNotice('Pausa encerrada!', 'Próximo bloco pronto!');
       timerState.phase = 'focus';
       timerState.remainingMs = cfg.focusMin * 60000;
+      timerState.plannedMinutes = cfg.focusMin;
       renderPomodoro(container, ctx);
     }
   };
@@ -172,6 +241,22 @@ export function renderPomodoro(container, ctx) {
     }
     timerState.remainingMs = rem;
     clockEl.textContent = formatClock(rem);
+  };
+
+  const startTimer = (customMins = null) => {
+    if ('Notification' in window && Notification.permission === 'default') {
+      Notification.requestPermission().catch(() => {});
+    }
+    if (customMins) {
+      timerState.phase = 'focus';
+      timerState.remainingMs = customMins * 60000;
+      timerState.plannedMinutes = customMins;
+    }
+    timerState.running = true;
+    timerState.endAt = Date.now() + timerState.remainingMs;
+    acquireWakeLock(cfg.wakeLock);
+    timerState.intervalId = setInterval(tick, 500);
+    renderPomodoro(container, ctx);
   };
 
   const ctrlRow = document.createElement('div');
@@ -190,14 +275,7 @@ export function renderPomodoro(container, ctx) {
       releaseWakeLock();
       renderPomodoro(container, ctx);
     } else {
-      if ('Notification' in window && Notification.permission === 'default') {
-        Notification.requestPermission().catch(() => {});
-      }
-      timerState.running = true;
-      timerState.endAt = Date.now() + timerState.remainingMs;
-      acquireWakeLock(cfg.wakeLock);
-      timerState.intervalId = setInterval(tick, 500);
-      renderPomodoro(container, ctx);
+      startTimer(null);
     }
   };
 
@@ -209,11 +287,45 @@ export function renderPomodoro(container, ctx) {
     timerState.intervalId = null;
     timerState.running = false;
     releaseWakeLock();
-    timerState.remainingMs = (timerState.phase === 'focus' ? cfg.focusMin : cfg.breakMin) * 60000;
+    const mins = timerState.phase === 'focus' ? cfg.focusMin : cfg.breakMin;
+    timerState.remainingMs = mins * 60000;
+    timerState.plannedMinutes = mins;
     renderPomodoro(container, ctx);
   };
 
   ctrlRow.append(startBtn, resetBtn);
+
+  // Botão TDAH: Aquecimento 10 min (quando parado)
+  if (!timerState.running && timerState.phase === 'focus' && cfg.focusMin > 10) {
+    const warmBtn = document.createElement('button');
+    warmBtn.className = 'btn mini';
+    warmBtn.style.marginBottom = '10px';
+    warmBtn.textContent = '⚡ Travou? Aquecimento de só 10 min';
+    warmBtn.onclick = () => startTimer(10);
+    card.append(phaseRow, clockEl, ctrlRow, warmBtn);
+  } else {
+    card.append(phaseRow, clockEl, ctrlRow);
+  }
+
+  // 🧠 Estacionamento de distrações (joga direto no Inbox sem sair da tela!)
+  const parkRow = document.createElement('div');
+  parkRow.className = 'pomo-parking';
+  const parkInp = document.createElement('input');
+  parkInp.className = 'inp';
+  parkInp.placeholder = '🧠 Distração? Anote e jogue no Inbox sem parar...';
+  const parkBtn = document.createElement('button');
+  parkBtn.className = 'btn mini';
+  parkBtn.textContent = '+ Inbox';
+  const pushPark = () => {
+    const v = parkInp.value.trim();
+    if (!v) return;
+    if (sendToInbox) sendToInbox(v);
+    parkInp.value = '';
+    toast('Jogado no Inbox! Volte ao foco.');
+  };
+  parkBtn.onclick = pushPark;
+  parkInp.onkeydown = (e) => { if (e.key === 'Enter') pushPark(); };
+  parkRow.append(parkInp, parkBtn);
 
   const cfgBox = document.createElement('div');
   cfgBox.className = 'pomo-cfg';
@@ -226,7 +338,10 @@ export function renderPomodoro(container, ctx) {
   inF.type = 'number'; inF.min = '1'; inF.max = '180'; inF.className = 'inp'; inF.value = cfg.focusMin;
   inF.onchange = () => {
     cfg.focusMin = Math.max(1, Number(inF.value) || 25);
-    if (!timerState.running && timerState.phase === 'focus') timerState.remainingMs = cfg.focusMin * 60000;
+    if (!timerState.running && timerState.phase === 'focus') {
+      timerState.remainingMs = cfg.focusMin * 60000;
+      timerState.plannedMinutes = cfg.focusMin;
+    }
     saveOrg();
   };
   wrapF.appendChild(inF);
@@ -237,7 +352,10 @@ export function renderPomodoro(container, ctx) {
   inB.type = 'number'; inB.min = '1'; inB.max = '60'; inB.className = 'inp'; inB.value = cfg.breakMin;
   inB.onchange = () => {
     cfg.breakMin = Math.max(1, Number(inB.value) || 5);
-    if (!timerState.running && timerState.phase === 'break') timerState.remainingMs = cfg.breakMin * 60000;
+    if (!timerState.running && timerState.phase === 'break') {
+      timerState.remainingMs = cfg.breakMin * 60000;
+      timerState.plannedMinutes = cfg.breakMin;
+    }
     saveOrg();
   };
   wrapB.appendChild(inB);
@@ -263,9 +381,62 @@ export function renderPomodoro(container, ctx) {
   );
 
   cfgBox.append(rowMin, toggles);
-  card.append(phaseRow, clockEl, ctrlRow, linkWrap, cfgBox);
+  card.append(linkWrap, parkRow, cfgBox);
   container.appendChild(card);
 
+  // Fila Inteligente de Hoje (com barra de progresso)
+  if (orderedBlocks.length) {
+    const qPct = Math.min(100, Math.round((queue.doneCount / orderedBlocks.length) * 100));
+    const qBox = document.createElement('div');
+    qBox.className = 'bib-panel';
+    qBox.innerHTML = `
+      <div class="progress-label">
+        <span><b>Fila de hoje:</b> ${queue.doneCount} de ${orderedBlocks.length} blocos</span>
+        <span>${qPct}%</span>
+      </div>
+      <div class="progress-bar" style="margin-bottom:10px;"><div class="progress-fill read" style="width:${qPct}%"></div></div>
+      <div class="sub" style="margin-bottom:10px;">${queue.statusNote}</div>
+    `;
+
+    orderedBlocks.forEach((bk, idx) => {
+      const isDone = idx < queue.doneCount;
+      const isCurrent = timerState.selectedSubjectId === bk.subjectId && timerState.selectedExamId === (bk.examId || '');
+      const row = document.createElement('div');
+      row.className = 'checkin-row' + (isDone ? ' done-row' : '');
+      row.style.marginBottom = '6px';
+      if (isCurrent) row.style.border = '1px solid var(--accent)';
+
+      const txt = document.createElement('span');
+      txt.textContent = `${isDone ? '✓ ' : ''}${bk.minutes}m · ${bk.subjectName} (${bk.reason}${bk.topicHint ? ' — ' + bk.topicHint : ''})`;
+      if (isDone) txt.style.textDecoration = 'line-through';
+
+      const btns = document.createElement('div');
+      btns.style.cssText = 'display:flex; gap:4px;';
+      if (!isDone) {
+        const useB = document.createElement('button');
+        useB.className = 'btn mini primary';
+        useB.textContent = isCurrent ? 'Selecionado' : 'Carregar';
+        useB.onclick = () => {
+          setPomodoroStudyBlock(bk);
+          renderPomodoro(container, ctx);
+        };
+        const skipB = document.createElement('button');
+        skipB.className = 'btn mini';
+        skipB.title = 'Pular para o fim da fila';
+        skipB.textContent = '🔀';
+        skipB.onclick = () => {
+          timerState.skippedKeys.push(`${bk.idx}-${bk.subjectId}`);
+          renderPomodoro(container, ctx);
+        };
+        btns.append(useB, skipB);
+      }
+      row.append(txt, btns);
+      qBox.appendChild(row);
+    });
+    container.appendChild(qBox);
+  }
+
+  // Resumo do tempo focado
   const today = todayIso();
   const weekStart = addDaysIso(today, -6);
   const todayMin = cfg.sessions.filter((s) => s.date === today).reduce((a, s) => a + s.minutes, 0);
@@ -285,7 +456,8 @@ export function renderPomodoro(container, ctx) {
     todaySessions.slice(0, 8).forEach((s) => {
       const r = document.createElement('div');
       r.className = 'checkin-row';
-      const label = [s.subjectName, s.taskTitle].filter(Boolean).join(' · ') || 'Sessão livre';
+      r.style.marginBottom = '6px';
+      const label = [s.subjectName, s.examTitle, s.taskTitle].filter(Boolean).join(' · ') || 'Sessão livre';
       r.textContent = `⏱️ ${s.minutes} min — ${label}`;
       statsBox.appendChild(r);
     });
