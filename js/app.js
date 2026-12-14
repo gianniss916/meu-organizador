@@ -3,10 +3,11 @@ import { getDoc, deleteDoc } from 'https://www.gstatic.com/firebasejs/10.12.5/fi
 import { renderBiblia, normalizeBibliaData, isBibliaEditing } from './biblia.js';
 import { renderLivros, normalizeLivrosData, getInitialLivrosData, isLivrosEditing } from './livros.js';
 import { renderEvolucao, normalizeEvolucaoData, isEvolucaoEditing } from './evolucao.js';
-import { normalizeOrgData, todayIso } from './org-data.js';
+import { renderFaculdade, normalizeFaculdadeData, getInitialFaculdadeData, isFaculdadeEditing } from './faculdade.js';
+import { normalizeOrgData, todayIso, uid } from './org-data.js';
 import { renderHoje, renderTarefas, renderCalendario, isTasksModalOpen } from './org-tasks-cal.js';
 import { renderHabitos, renderRotina, isHabitsEditing } from './org-habits-routine.js';
-import { renderPomodoro, setPomodoroTask } from './org-pomodoro.js';
+import { renderPomodoro, setPomodoroTask, setPomodoroStudyBlock } from './org-pomodoro.js';
 
 const authView = document.getElementById('authView');
 const appView = document.getElementById('appView');
@@ -29,6 +30,7 @@ const state = {
   biblia: normalizeBibliaData(null),
   livros: getInitialLivrosData(),
   evolucao: normalizeEvolucaoData(null),
+  faculdade: getInitialFaculdadeData(),
   org: normalizeOrgData(null)
 };
 
@@ -121,12 +123,86 @@ async function saveModule(modName, payload, silent = false) {
   }
 }
 
+function syncExamTask(exam, facData) {
+  const subj = facData.subjects.find((s) => s.id === exam.subjectId);
+  const title = `${exam.type}: ${exam.title}` + (subj ? ` (${subj.name})` : '');
+  const prio = exam.difficulty === 'pesada' ? 3 : exam.difficulty === 'media' ? 2 : 1;
+
+  let t = state.org.tasks.find((x) => x.id === exam.taskId || x.examId === exam.id);
+  if (!t) {
+    t = {
+      id: uid('t'), title, listId: 'faculdade', dueDate: exam.date, dueTime: '',
+      priority: prio, repeat: 'none', subtasks: [], done: !!exam.done,
+      origin: 'faculdade', subjectId: exam.subjectId, examId: exam.id
+    };
+    state.org.tasks.unshift(t);
+    exam.taskId = t.id;
+  } else {
+    t.title = title;
+    t.dueDate = exam.date;
+    t.priority = prio;
+    t.done = !!exam.done;
+    t.subjectId = exam.subjectId;
+    t.examId = exam.id;
+    exam.taskId = t.id;
+  }
+  saveModule('org', state.org, true);
+}
+
+function deleteExamTask(exam) {
+  state.org.tasks = state.org.tasks.filter((x) => x.id !== exam.taskId && x.examId !== exam.id);
+  saveModule('org', state.org, true);
+}
+
+function syncTaskCompletionToExam(task) {
+  if (!task.examId) return;
+  const ex = state.faculdade.exams.find((x) => x.id === task.examId);
+  if (ex) {
+    ex.done = !!task.done;
+    saveModule('faculdade', state.faculdade, true);
+  }
+}
+
+function syncRoutineFromFac(subjects) {
+  for (let d = 0; d < 7; d++) {
+    const k = String(d);
+    state.org.routine.weekly[k] = (state.org.routine.weekly[k] || []).filter((b) => b.source !== 'faculdade');
+  }
+  subjects.forEach((s) => {
+    (s.schedule || []).forEach((sl) => {
+      const k = String(sl.day);
+      if (!state.org.routine.weekly[k]) state.org.routine.weekly[k] = [];
+      state.org.routine.weekly[k].push({
+        id: uid('rb'),
+        seriesId: `uem-${s.id}`,
+        source: 'faculdade',
+        subjectId: s.id,
+        title: s.name,
+        start: sl.start,
+        end: sl.end,
+        kind: 'fixed',
+        color: '#3b6e8c'
+      });
+    });
+  });
+  saveModule('org', state.org, true);
+}
+
+function sendToInbox(text) {
+  state.org.tasks.unshift({
+    id: uid('t'), title: text, listId: 'inbox', dueDate: '', dueTime: '',
+    priority: 0, repeat: 'none', subtasks: [], done: false, origin: 'manual', subjectId: ''
+  });
+  saveModule('org', state.org, true);
+}
+
 function getOrgCtx() {
   return {
     org: state.org,
     biblia: state.biblia,
     livros: state.livros,
     evolucao: state.evolucao,
+    faculdade: state.faculdade,
     saveOrg: () => {
       renderCurrent();
       saveModule('org', state.org);
@@ -141,6 +217,8 @@ function getOrgCtx() {
       renderCurrent();
       saveModule('evolucao', state.evolucao);
     },
+    syncTaskCompletionToExam,
+    sendToInbox,
     openEvoTab: () => {
       currentModule = 'evolucao';
       renderCurrent();
@@ -151,6 +229,13 @@ function getOrgCtx() {
       currentModule = 'org';
       currentOrgTab = 'pomodoro';
       renderCurrent();
+    },
+    startStudyBlock: (bk) => {
+      setPomodoroStudyBlock(bk);
+      currentModule = 'org';
+      currentOrgTab = 'pomodoro';
+      renderCurrent();
+      window.scrollTo(0, 0);
     },
     toast
   };
@@ -217,12 +302,24 @@ function renderCurrent() {
     });
   } else {
     topTitle.textContent = 'Faculdade (UEM)';
-    moduleView.innerHTML = `
-      <div class="soon-box">
-        <h2>🎓 Faculdade (UEM)</h2>
-        <p class="sub">Fica para a etapa final! A lista "Faculdade (UEM)" já está conectada nas suas Tarefas, Agenda e Pomodoro.</p>
-      </div>
-    `;
+    renderFaculdade(moduleView, state.faculdade, {
+      org: state.org,
+      saveFac: (d) => {
+        state.faculdade = d;
+        saveModule('faculdade', d);
+      },
+      syncExamTask,
+      deleteExamTask,
+      syncRoutine: syncRoutineFromFac,
+      startStudyBlock: (bk) => {
+        setPomodoroStudyBlock(bk);
+        currentModule = 'org';
+        currentOrgTab = 'pomodoro';
+        renderCurrent();
+        window.scrollTo(0, 0);
+      },
+      toast
+    });
   }
 }
 
@@ -285,6 +382,14 @@ watchAuth((user) => {
     if (!snap.exists()) setDoc(evoRef, { ...state.evolucao, updatedAt: Date.now() }).catch(() => {});
     if (currentModule === 'evolucao' && !isEvolucaoEditing()) renderCurrent();
     else if (currentModule === 'org' && (currentOrgTab === 'hoje' || currentOrgTab === 'habitos') && !isTasksModalOpen() && !isHabitsEditing()) renderCurrent();
+  }));
+
+  const facRef = doc(db, 'users', user.uid, 'modules', 'faculdade');
+  unsubs.push(onSnapshot(facRef, (snap) => {
+    state.faculdade = normalizeFaculdadeData(snap.exists() ? snap.data() : null);
+    if (!snap.exists()) setDoc(facRef, { ...state.faculdade, updatedAt: Date.now() }).catch(() => {});
+    if (currentModule === 'faculdade' && !isFaculdadeEditing()) renderCurrent();
+    else if (currentModule === 'org' && (currentOrgTab === 'hoje' || currentOrgTab === 'pomodoro') && !isTasksModalOpen()) renderCurrent();
   }));
 
   currentModule = 'org';
