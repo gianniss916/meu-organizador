@@ -5,6 +5,7 @@ import {
 } from './org-data.js';
 import { normalizeLivrosData } from './livros.js';
 import { getEvolucaoStatusForDate, setWeightForDate } from './evolucao.js';
+import { normalizeFaculdadeData, buildTodayStudyQueue, getExamStudiedMinutes } from './faculdade.js';
 
 let modalOpen = false;
 let taskView = 'hoje';
@@ -28,6 +29,12 @@ function priorityColor(p) {
   if (p === 2) return '#d99a26';
   if (p === 1) return '#3b7dd8';
   return 'transparent';
+}
+
+function daysBetween(isoA, isoB) {
+  const [ay, am, ad] = isoA.split('-').map(Number);
+  const [by, bm, bd] = isoB.split('-').map(Number);
+  return Math.round((Date.UTC(by, bm - 1, bd) - Date.UTC(ay, am - 1, ad)) / 86400000);
 }
 
 function completeTaskObj(org, task, completedOnIso) {
@@ -296,6 +303,7 @@ function makeTaskRow(org, task, opts, ctx) {
       task.done = false;
       task.doneAt = null;
     }
+    if (task.examId && ctx?.syncTaskCompletionToExam) ctx.syncTaskCompletionToExam(task);
     onSave();
   };
 
@@ -380,7 +388,7 @@ function makeTaskRow(org, task, opts, ctx) {
 }
 
 export function renderHoje(container, ctx) {
-  const { org, biblia, livros, evolucao, saveOrg, saveBiblia, saveEvo, openEvoTab, startPomodoro, toast } = ctx;
+  const { org, biblia, livros, evolucao, faculdade, saveOrg, saveBiblia, saveEvo, openEvoTab, startPomodoro, startStudyBlock, toast } = ctx;
   const today = todayIso();
   const yesterday = addDaysIso(today, -1);
   const yWd = isoToWeekday(yesterday);
@@ -391,6 +399,7 @@ export function renderHoje(container, ctx) {
   const readingBooks = livrosData.books.filter((b) => b.status === 'reading');
   const evoToday = getEvolucaoStatusForDate(evolucao, today);
   const evoYesterday = getEvolucaoStatusForDate(evolucao, yesterday);
+  const fac = normalizeFaculdadeData(faculdade);
 
   container.innerHTML = '';
 
@@ -453,6 +462,7 @@ export function renderHoje(container, ctx) {
       bDone.onclick = () => {
         const msg = completeTaskObj(org, t, yesterday);
         if (msg) toast(msg);
+        if (t.examId && ctx?.syncTaskCompletionToExam) ctx.syncTaskCompletionToExam(t);
         saveOrg();
       };
       const bMove = document.createElement('button');
@@ -974,6 +984,52 @@ export function renderHoje(container, ctx) {
     timelineSec.appendChild(empty);
   }
   colMain.appendChild(timelineSec);
+
+  // Radar da Faculdade no Hoje (provas nos próximos 7 dias + próximo bloco da Fila de Estudo)
+  const exams7 = fac.exams
+    .filter((ex) => !ex.done && ex.date >= today && daysBetween(today, ex.date) <= 7)
+    .sort((a, b) => a.date.localeCompare(b.date));
+  const queue = buildTodayStudyQueue(fac, org, org?.pomodoro?.focusMin || 25);
+
+  if (exams7.length || queue.blocks.length) {
+    const uemSec = document.createElement('section');
+    uemSec.className = 'hoje-section';
+    const uT = document.createElement('div');
+    uT.className = 'sec-title';
+    uT.style.marginBottom = '8px';
+    uT.textContent = 'Estudo & Provas (UEM)';
+    uemSec.appendChild(uT);
+
+    exams7.forEach((ex) => {
+      const subj = fac.subjects.find((s) => s.id === ex.subjectId);
+      const dLeft = daysBetween(today, ex.date);
+      const studiedH = (getExamStudiedMinutes(org?.pomodoro?.sessions || [], ex) / 60).toFixed(1);
+      const r = document.createElement('div');
+      r.className = 'checkin-row';
+      r.style.marginBottom = '6px';
+      r.innerHTML = `<span>📝 <b>${dLeft === 0 ? 'HOJE' : `Em ${dLeft}d`}</b>: ${ex.title} (${subj ? subj.name : ''}) · ${studiedH}/${ex.goalHours}h</span>`;
+      const b = document.createElement('button');
+      b.className = 'btn mini primary'; b.textContent = '▶ Foco';
+      b.onclick = () => startStudyBlock && startStudyBlock({
+        subjectId: ex.subjectId, subjectName: subj ? subj.name : '', examId: ex.id, examTitle: ex.title
+      });
+      r.appendChild(b);
+      uemSec.appendChild(r);
+    });
+
+    if (queue.blocks.length) {
+      const nextBk = queue.blocks[Math.min(queue.doneCount, queue.blocks.length - 1)];
+      const r = document.createElement('div');
+      r.className = 'checkin-row';
+      r.innerHTML = `<span>🎯 Fila hoje: <b>${queue.doneCount}/${queue.blocks.length}</b> blocos · Próx: ${nextBk.subjectName}</span>`;
+      const b = document.createElement('button');
+      b.className = 'btn mini primary'; b.textContent = '▶ Pomodoro';
+      b.onclick = () => startStudyBlock && startStudyBlock(nextBk);
+      r.appendChild(b);
+      uemSec.appendChild(r);
+    }
+    colSide.appendChild(uemSec);
+  }
 
   if ((evoToday.isPhotoDay && !evoToday.hasPhotoOnDate) || evoToday.measureDue) {
     const evoSec = document.createElement('section');
