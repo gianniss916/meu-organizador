@@ -533,3 +533,39 @@ h1, h2, h3, .brand, .book-title, .hab-title, .tl-name, .pomo-clock {
   .desktop-only { display: inline-flex; }
   .mobile-only { display: none; }
 }
+html, body {
+  max-width: 100%;
+  overflow-x: clip;
+}
+
+.container {
+  width: 100%;
+  min-width: 0;
+}
+
+.routine-scroll {
+  width: 100%;
+  max-width: 100%;
+  overflow-x: auto;
+  -webkit-overflow-scrolling: touch;
+}
+
+.routine-col, .routine-col-body {
+  min-width: 0;
+}
+
+.routine-col-body {
+  overflow: hidden;
+}
+
+.r-block {
+  max-width: calc(100% - 6px);
+}
+
+.wd-tabs {
+  max-width: 100%;
+  scrollbar-width: none;
+}
+.wd-tabs::-webkit-scrollbar {
+  display: none;
+}
