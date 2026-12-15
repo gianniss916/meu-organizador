@@ -320,8 +320,8 @@ function makeTaskRow(org, task, opts, ctx) {
 
   const pill = document.createElement('span');
   pill.className = 'list-pill';
-  pill.style.background = list.color + '22';
-  pill.style.color = list.color;
+  pill.style.background = list.color + '28';
+  pill.style.color = '#ede6d8';
   pill.textContent = list.name;
   meta.appendChild(pill);
 
@@ -899,6 +899,7 @@ export function renderHoje(container, ctx) {
   timelineSec.className = 'hoje-section';
   const tlTitle = document.createElement('div');
   tlTitle.className = 'sec-title';
+  tlTitle.style.marginBottom = '10px';
   tlTitle.textContent = 'Linha do dia';
   timelineSec.appendChild(tlTitle);
 
@@ -961,15 +962,23 @@ export function renderHoje(container, ctx) {
     entries.forEach((entry) => {
       if (entry.type === 'task') {
         const t = entry.data;
+        const isTPast = t.dueTime < nowTime && t.done;
+        const rowWrap = document.createElement('div');
+        rowWrap.className = 'tl-row' + (isTPast ? ' past' : '');
+        const tmCol = document.createElement('div');
+        tmCol.className = 'tl-row-time';
+        tmCol.textContent = t.dueTime;
+
         const wrap = document.createElement('div');
-        wrap.className = 'tl-timed-task' + (t.dueTime < nowTime && t.done ? ' past' : '');
+        wrap.className = 'tl-timed-task' + (isTPast ? ' past' : '');
         wrap.appendChild(makeTaskRow(org, t, {
           onSave: saveOrg,
           onStartPomodoro: startPomodoro,
           showSlotBtn: true,
           iso: today
         }, ctx));
-        pWrap.appendChild(wrap);
+        rowWrap.append(tmCol, wrap);
+        pWrap.appendChild(rowWrap);
         return;
       }
 
@@ -977,10 +986,16 @@ export function renderHoje(container, ctx) {
       if (lastBlockEnd) {
         const gap = timeToMin(b.start) - timeToMin(lastBlockEnd);
         if (gap >= 30 && b.end > nowTime) {
+          const freeRow = document.createElement('div');
+          freeRow.className = 'tl-row';
+          const tmCol = document.createElement('div');
+          tmCol.className = 'tl-row-time';
+          tmCol.textContent = lastBlockEnd;
           const free = document.createElement('div');
           free.className = 'free-slot';
-          free.textContent = `${lastBlockEnd} – ${b.start} · Horário livre (${Math.floor(gap / 60)}h${gap % 60 ? gap % 60 + 'm' : ''})`;
-          pWrap.appendChild(free);
+          free.textContent = `+ Horário livre até ${b.start} (${Math.floor(gap / 60)}h${gap % 60 ? gap % 60 + 'm' : ''})`;
+          freeRow.append(tmCol, free);
+          pWrap.appendChild(freeRow);
         }
       }
       lastBlockEnd = b.end;
@@ -990,6 +1005,13 @@ export function renderHoje(container, ctx) {
       const hState = getBlockHabitState(b.habitId);
       const isNow = nowTime >= b.start && nowTime < b.end;
       const isPast = b.end <= nowTime && slotTasks.every((t) => t.done) && (!hState || hState.done);
+
+      const tlRow = document.createElement('div');
+      tlRow.className = 'tl-row' + (isPast ? ' past' : '');
+
+      const tmCol = document.createElement('div');
+      tmCol.className = 'tl-row-time';
+      tmCol.textContent = b.start;
 
       const bCard = document.createElement('div');
       bCard.className = 'tl-block' + (isNow ? ' now' : '') + (isPast ? ' past' : '') + (hState?.done ? ' hab-done' : '');
@@ -1007,13 +1029,13 @@ export function renderHoje(container, ctx) {
         bTop.appendChild(hCb);
       }
 
-      const tm = document.createElement('span');
-      tm.className = 'tl-time';
-      tm.textContent = `${b.start} – ${b.end}`;
       const nm = document.createElement('span');
       nm.className = 'tl-name';
       nm.textContent = b.title;
-      bTop.append(tm, nm);
+      const tm = document.createElement('span');
+      tm.className = 'tl-time';
+      tm.textContent = `${b.start}–${b.end}`;
+      bTop.append(nm, tm);
       if (isNow) {
         const nowBadge = document.createElement('span');
         nowBadge.className = 'now-pill';
@@ -1050,7 +1072,9 @@ export function renderHoje(container, ctx) {
         hint.textContent = 'Espaço reservado para estudo — clique em 📌 numa tarefa para encaixar aqui.';
         bCard.appendChild(hint);
       }
-      pWrap.appendChild(bCard);
+
+      tlRow.append(tmCol, bCard);
+      pWrap.appendChild(tlRow);
     });
 
     if (hasBible) {
