@@ -28,14 +28,15 @@ const OLD_SEED = [
   { tipo: 'Ficção', eixo: 'Política & Social', titulo: 'Ilíada', autor: 'Homero', b: false, r: false }
 ];
 
-let activeTab = 'reading';
+let activeTab = 'reading'; // 'reading' | 'roadmap' | 'library' | 'wishlist' | 'stats'
 let libStatusFilter = 'all';
 let libThemeFilter = 'all';
 let libYearFilter = 'all';
-let sortMode = 'az'; // 'az' | 'za' | 'recent' | 'year' | 'manual'
+let sortMode = 'az';
 let searchText = '';
 let wishThemeFilter = 'all';
 let editingModal = false;
+let suggestNextBookId = null;
 
 function uid() { return 'bk-' + Math.random().toString(36).slice(2, 10); }
 
@@ -76,17 +77,20 @@ export function getInitialLivrosData() {
     themes: [...DEFAULT_THEMES],
     goalYear: 0,
     pageLogs: {},
+    roadmap: [],
     books: convertOldBooks(OLD_SEED)
   };
 }
 
 export function normalizeLivrosData(raw) {
   if (raw && raw.version === 2 && Array.isArray(raw.books)) {
+    const validIds = new Set(raw.books.map((b) => b.id));
     return {
       version: 2,
       themes: Array.isArray(raw.themes) && raw.themes.length ? raw.themes : [...DEFAULT_THEMES],
       goalYear: Number(raw.goalYear) || 0,
       pageLogs: raw.pageLogs || {},
+      roadmap: Array.isArray(raw.roadmap) ? raw.roadmap.filter((id) => validIds.has(id)) : [],
       books: raw.books
     };
   }
@@ -97,6 +101,7 @@ export function normalizeLivrosData(raw) {
       themes: [...DEFAULT_THEMES],
       goalYear: 0,
       pageLogs: {},
+      roadmap: [],
       books: convertOldBooks(flat.length ? flat : OLD_SEED)
     };
   }
@@ -115,12 +120,8 @@ function countReadsInYear(book, year) {
 
 function sortBooks(list) {
   if (sortMode === 'recent' || sortMode === 'manual') return [...list];
-  if (sortMode === 'az') {
-    return [...list].sort((a, b) => a.title.localeCompare(b.title, 'pt-BR', { sensitivity: 'base' }));
-  }
-  if (sortMode === 'za') {
-    return [...list].sort((a, b) => b.title.localeCompare(a.title, 'pt-BR', { sensitivity: 'base' }));
-  }
+  if (sortMode === 'az') return [...list].sort((a, b) => a.title.localeCompare(b.title, 'pt-BR', { sensitivity: 'base' }));
+  if (sortMode === 'za') return [...list].sort((a, b) => b.title.localeCompare(a.title, 'pt-BR', { sensitivity: 'base' }));
   if (sortMode === 'year') {
     return [...list].sort((a, b) => {
       const ya = Math.max(0, ...(a.readYears || [0]));
@@ -192,7 +193,7 @@ function openBookModal(data, opts, onSave) {
   backdrop.onclick = (e) => { if (e.target === backdrop) close(); };
 
   const h = document.createElement('h2');
-  h.textContent = isNew ? 'Adicionar Livro' : 'Editar Livro';
+  h.textContent = isNew ? (opts.addToRoadmap ? 'Novo Livro (direto no Roteiro)' : 'Adicionar Livro') : 'Editar Livro';
 
   const inTitle = document.createElement('input');
   inTitle.className = 'inp'; inTitle.placeholder = 'Título do livro'; inTitle.value = b.title;
@@ -206,8 +207,8 @@ function openBookModal(data, opts, onSave) {
   selStatus.className = 'inp';
   [
     ['reading', '📖 Lendo agora'],
-    ['library', '🏛️ Na Biblioteca'],
-    ['wishlist', '🛒 Quero ter']
+    ['library', '🏛️ Já tenho (Biblioteca)'],
+    ['wishlist', '🛒 Falta comprar (Quero ter)']
   ].forEach(([v, l]) => {
     const o = document.createElement('option');
     o.value = v; o.textContent = l;
@@ -276,6 +277,7 @@ function openBookModal(data, opts, onSave) {
     del.type = 'button'; del.className = 'btn danger'; del.textContent = 'Excluir';
     del.onclick = () => {
       data.books = data.books.filter((x) => x.id !== b.id);
+      data.roadmap = data.roadmap.filter((id) => id !== b.id);
       close(); onSave();
     };
     foot.appendChild(del);
@@ -301,8 +303,10 @@ function openBookModal(data, opts, onSave) {
     b.readCount = Math.max(0, Number(inCount.value) || 0);
     if (b.readYears.length && b.readCount === 0) b.readCount = b.readYears.length;
 
-    if (isNew) data.books.unshift(b);
-    else {
+    if (isNew) {
+      data.books.unshift(b);
+      if (opts.addToRoadmap && !data.roadmap.includes(b.id)) data.roadmap.push(b.id);
+    } else {
       const idx = data.books.findIndex((x) => x.id === b.id);
       if (idx >= 0) data.books[idx] = b;
     }
@@ -313,6 +317,62 @@ function openBookModal(data, opts, onSave) {
   backdrop.appendChild(box);
   document.body.appendChild(backdrop);
   inTitle.focus();
+}
+
+function openPickRoadmapModal(data, onSave) {
+  editingModal = true;
+  const backdrop = document.createElement('div');
+  backdrop.className = 'modal-backdrop';
+  const box = document.createElement('div');
+  box.className = 'modal-box';
+  const close = () => { editingModal = false; backdrop.remove(); };
+  backdrop.onclick = (e) => { if (e.target === backdrop) close(); };
+
+  const h = document.createElement('h2');
+  h.textContent = 'Adicionar ao Roteiro';
+  const inQ = document.createElement('input');
+  inQ.className = 'inp'; inQ.placeholder = '🔍 Filtrar por título ou autor...';
+  const list = document.createElement('div');
+  list.className = 'slot-pick-list';
+  list.style.maxHeight = '50dvh';
+  list.style.overflowY = 'auto';
+
+  const renderList = () => {
+    list.innerHTML = '';
+    const q = inQ.value.trim().toLowerCase();
+    const candidates = data.books
+      .filter((b) => !data.roadmap.includes(b.id))
+      .filter((b) => !q || b.title.toLowerCase().includes(q) || (b.author || '').toLowerCase().includes(q))
+      .sort((a, b) => a.title.localeCompare(b.title, 'pt-BR'));
+
+    if (!candidates.length) {
+      const p = document.createElement('div'); p.className = 'sub';
+      p.textContent = 'Nenhum livro disponível fora do roteiro.';
+      list.appendChild(p);
+      return;
+    }
+    candidates.forEach((b) => {
+      const btn = document.createElement('button');
+      btn.className = 'slot-pick-btn';
+      const st = b.status === 'wishlist' ? '🛒' : b.status === 'reading' ? '📖' : '🏛️';
+      btn.textContent = `${st} ${b.title}${b.author ? ' — ' + b.author : ''}`;
+      btn.onclick = () => {
+        data.roadmap.push(b.id);
+        close(); onSave();
+      };
+      list.appendChild(btn);
+    });
+  };
+  renderList();
+  inQ.oninput = renderList;
+
+  const cancel = document.createElement('button');
+  cancel.className = 'btn full'; cancel.textContent = 'Fechar';
+  cancel.onclick = close;
+  box.append(h, inQ, list, cancel);
+  backdrop.appendChild(box);
+  document.body.appendChild(backdrop);
+  inQ.focus();
 }
 
 function openBatchImportModal(data, onSave) {
@@ -435,7 +495,11 @@ export function renderLivros(container, rawData, onSave, onReadToday) {
   const addBtn = document.createElement('button');
   addBtn.className = 'btn primary';
   addBtn.textContent = '+ Novo Livro';
-  addBtn.onclick = () => openBookModal(data, { defaultStatus: activeTab === 'wishlist' ? 'wishlist' : activeTab === 'reading' ? 'reading' : 'library' }, () => save(true));
+  addBtn.onclick = () => openBookModal(
+    data,
+    { defaultStatus: activeTab === 'wishlist' ? 'wishlist' : activeTab === 'reading' ? 'reading' : 'library', addToRoadmap: activeTab === 'roadmap' },
+    () => save(true)
+  );
 
   const impBtn = document.createElement('button');
   impBtn.className = 'btn';
@@ -449,7 +513,8 @@ export function renderLivros(container, rawData, onSave, onReadToday) {
   const tabs = document.createElement('div');
   tabs.className = 'tabs';
   [
-    ['reading', `📖 Lendo agora (${readingCount})`],
+    ['reading', `📖 Lendo (${readingCount})`],
+    ['roadmap', `🛣️ Roteiro (${data.roadmap.length})`],
     ['library', `🏛️ Biblioteca (${libraryCount})`],
     ['wishlist', `🛒 Quero ter (${wishCount})`],
     ['stats', '📊 Resumo']
@@ -462,13 +527,45 @@ export function renderLivros(container, rawData, onSave, onReadToday) {
   });
   container.appendChild(tabs);
 
+  // Banner "Próximo do Roteiro" após concluir um livro
+  if (suggestNextBookId && activeTab === 'reading') {
+    const nextBk = data.books.find((x) => x.id === suggestNextBookId);
+    if (nextBk) {
+      const sug = document.createElement('div');
+      sug.className = 'checkin-box';
+      const r = document.createElement('div');
+      r.className = 'checkin-row';
+      r.innerHTML = `<span>🛣️ Próximo no seu Roteiro: <b>${nextBk.title}</b></span>`;
+      const btns = document.createElement('div');
+      btns.className = 'checkin-btns';
+      if (nextBk.status === 'library') {
+        const go = document.createElement('button');
+        go.className = 'btn mini primary'; go.textContent = '📖 Começar agora';
+        go.onclick = () => { nextBk.status = 'reading'; suggestNextBookId = null; save(true); };
+        btns.appendChild(go);
+      } else if (nextBk.status === 'wishlist') {
+        const go = document.createElement('button');
+        go.className = 'btn mini primary'; go.textContent = '✓ Comprei & Começar';
+        go.onclick = () => { nextBk.status = 'reading'; suggestNextBookId = null; save(true); };
+        btns.appendChild(go);
+      }
+      const dis = document.createElement('button');
+      dis.className = 'btn mini'; dis.textContent = '✕';
+      dis.onclick = () => { suggestNextBookId = null; renderLivros(container, data, onSave, onReadToday); };
+      btns.appendChild(dis);
+      r.appendChild(btns);
+      sug.appendChild(r);
+      container.appendChild(sug);
+    }
+  }
+
   // ============ ABA 1: LENDO AGORA ============
   if (activeTab === 'reading') {
     const reading = sortBooks(data.books.filter((b) => b.status === 'reading'));
     if (!reading.length) {
       const box = document.createElement('div');
       box.className = 'soon-box';
-      box.innerHTML = '<div class="sub">Você não marcou nenhum livro em leitura no momento. Adicione um novo ou escolha na Biblioteca!</div>';
+      box.innerHTML = '<div class="sub">Você não marcou nenhum livro em leitura no momento. Adicione um novo, escolha na Biblioteca ou no seu Roteiro!</div>';
       container.appendChild(box);
       return;
     }
@@ -574,6 +671,15 @@ export function renderLivros(container, rawData, onSave, onReadToday) {
         b.status = 'library';
         b.currentPage = 0;
         b.lastReadDate = today;
+
+        // Sugere o próximo livro não lido do Roteiro
+        const nextId = data.roadmap.find((id) => {
+          if (id === b.id) return false;
+          const x = data.books.find((bk) => bk.id === id);
+          return x && x.status !== 'reading' && !(x.readCount > 0);
+        });
+        suggestNextBookId = nextId || null;
+
         if (onReadToday) onReadToday();
         save(true);
       };
@@ -603,7 +709,121 @@ export function renderLivros(container, rawData, onSave, onReadToday) {
     return;
   }
 
-  // ============ ABA 2: MINHA BIBLIOTECA ============
+  // ============ ABA 2: ROTEIRO (FILA DE LEITURA) ============
+  if (activeTab === 'roadmap') {
+    const rmHead = document.createElement('div');
+    rmHead.className = 'bib-panel';
+    rmHead.innerHTML = '<div class="sub" style="margin-bottom:10px;">Sua sequência planejada de leituras (pode misturar livros que você já tem e livros que ainda vai comprar).</div>';
+    const rmBtns = document.createElement('div');
+    rmBtns.style.cssText = 'display:flex; gap:8px; flex-wrap:wrap;';
+    const pickBtn = document.createElement('button');
+    pickBtn.className = 'btn primary';
+    pickBtn.textContent = '+ Escolher da Biblioteca / Desejos';
+    pickBtn.onclick = () => openPickRoadmapModal(data, () => save(true));
+
+    const newRmBtn = document.createElement('button');
+    newRmBtn.className = 'btn';
+    newRmBtn.textContent = '+ Criar livro direto aqui';
+    newRmBtn.onclick = () => openBookModal(data, { defaultStatus: 'wishlist', addToRoadmap: true }, () => save(true));
+
+    rmBtns.append(pickBtn, newRmBtn);
+    rmHead.appendChild(rmBtns);
+    container.appendChild(rmHead);
+
+    if (!data.roadmap.length) {
+      const emp = document.createElement('div');
+      emp.className = 'soon-box';
+      emp.innerHTML = '<div class="sub">Seu roteiro ainda está vazio. Adicione livros na ordem que deseja ler!</div>';
+      container.appendChild(emp);
+      return;
+    }
+
+    data.roadmap.forEach((bookId, idx) => {
+      const b = data.books.find((x) => x.id === bookId);
+      if (!b) return;
+      const card = document.createElement('div');
+      card.className = 'book-card';
+      card.style.marginBottom = '10px';
+
+      const bRow = document.createElement('div');
+      bRow.className = 'badge-row';
+      const ordBadge = document.createElement('span');
+      ordBadge.className = 'badge type';
+      ordBadge.textContent = `#${idx + 1}`;
+      bRow.appendChild(ordBadge);
+
+      const stBadge = document.createElement('span');
+      stBadge.className = 'badge type';
+      stBadge.textContent = b.status === 'reading'
+        ? '📖 Lendo agora'
+        : b.status === 'wishlist'
+          ? '🛒 Falta comprar'
+          : (b.readCount > 0 ? `✓ Lido ${b.readCount}x` : '🏛️ Na estante');
+      bRow.appendChild(stBadge);
+
+      (b.themes || []).forEach((t) => {
+        const sp = document.createElement('span');
+        sp.className = 'badge type'; sp.textContent = t;
+        bRow.appendChild(sp);
+      });
+
+      const titleDiv = document.createElement('div');
+      titleDiv.className = 'book-title';
+      titleDiv.appendChild(document.createTextNode(b.title));
+      if (b.author) {
+        const aSpan = document.createElement('span');
+        aSpan.className = 'author';
+        aSpan.textContent = ` — ${b.author}`;
+        titleDiv.appendChild(aSpan);
+      }
+
+      const foot = document.createElement('div');
+      foot.className = 'card-foot';
+
+      const up = document.createElement('button');
+      up.className = 'btn mini'; up.textContent = '↑'; up.disabled = idx === 0;
+      up.onclick = () => {
+        [data.roadmap[idx], data.roadmap[idx - 1]] = [data.roadmap[idx - 1], data.roadmap[idx]];
+        save(true);
+      };
+      const dn = document.createElement('button');
+      dn.className = 'btn mini'; dn.textContent = '↓'; dn.disabled = idx === data.roadmap.length - 1;
+      dn.onclick = () => {
+        [data.roadmap[idx], data.roadmap[idx + 1]] = [data.roadmap[idx + 1], data.roadmap[idx]];
+        save(true);
+      };
+      foot.append(up, dn);
+
+      if (b.status === 'wishlist') {
+        const buyBtn = document.createElement('button');
+        buyBtn.className = 'btn mini primary';
+        buyBtn.textContent = '✓ Comprei';
+        buyBtn.onclick = () => { b.status = 'library'; save(true); };
+        foot.appendChild(buyBtn);
+      } else if (b.status === 'library') {
+        const stBtn = document.createElement('button');
+        stBtn.className = 'btn mini primary';
+        stBtn.textContent = '📖 Começar a ler';
+        stBtn.onclick = () => { b.status = 'reading'; activeTab = 'reading'; save(true); };
+        foot.appendChild(stBtn);
+      }
+
+      const rmBtn = document.createElement('button');
+      rmBtn.className = 'btn mini danger';
+      rmBtn.textContent = 'Tirar da fila';
+      rmBtn.onclick = () => {
+        data.roadmap.splice(idx, 1);
+        save(true);
+      };
+      foot.appendChild(rmBtn);
+
+      card.append(bRow, titleDiv, foot);
+      container.appendChild(card);
+    });
+    return;
+  }
+
+  // ============ ABA 3: MINHA BIBLIOTECA ============
   if (activeTab === 'library') {
     const owned = data.books.filter((b) => b.status === 'library' || b.status === 'reading');
 
@@ -730,6 +950,14 @@ export function renderLivros(container, rawData, onSave, onReadToday) {
           foot.appendChild(startBtn);
         }
 
+        if (!data.roadmap.includes(b.id)) {
+          const rmBtn = document.createElement('button');
+          rmBtn.className = 'btn mini';
+          rmBtn.textContent = '+ Roteiro';
+          rmBtn.onclick = () => { data.roadmap.push(b.id); save(true); };
+          foot.appendChild(rmBtn);
+        }
+
         const edBtn = document.createElement('button');
         edBtn.className = 'btn mini';
         edBtn.textContent = 'Editar';
@@ -755,7 +983,7 @@ export function renderLivros(container, rawData, onSave, onReadToday) {
     return;
   }
 
-  // ============ ABA 3: QUERO TER ============
+  // ============ ABA 4: QUERO TER ============
   if (activeTab === 'wishlist') {
     const wish = data.books.filter((b) => b.status === 'wishlist');
 
@@ -831,6 +1059,14 @@ export function renderLivros(container, rawData, onSave, onReadToday) {
         boughtBtn.textContent = '✓ Comprei (mover p/ Biblioteca)';
         boughtBtn.onclick = () => { b.status = 'library'; save(true); };
 
+        if (!data.roadmap.includes(b.id)) {
+          const rmBtn = document.createElement('button');
+          rmBtn.className = 'btn mini';
+          rmBtn.textContent = '+ Roteiro';
+          rmBtn.onclick = () => { data.roadmap.push(b.id); save(true); };
+          foot.appendChild(rmBtn);
+        }
+
         const edBtn = document.createElement('button');
         edBtn.className = 'btn mini';
         edBtn.textContent = 'Editar';
@@ -855,7 +1091,7 @@ export function renderLivros(container, rawData, onSave, onReadToday) {
     return;
   }
 
-  // ============ ABA 4: RESUMO (DASHBOARD) ============
+  // ============ ABA 5: RESUMO (DASHBOARD) ============
   const owned = data.books.filter((b) => b.status === 'library' || b.status === 'reading');
   const readsThisYear = owned.reduce((acc, b) => acc + countReadsInYear(b, curYear), 0);
   const readsThisMonth = owned.reduce((acc, b) => acc + (b.completions || []).filter((c) => c.month === curMonth).length, 0);
@@ -920,7 +1156,6 @@ export function renderLivros(container, rawData, onSave, onReadToday) {
   }
   container.appendChild(goalBox);
 
-  // Por tema melhorado: explica total único + barra visual + clique abre Biblioteca filtrada
   const thBox = document.createElement('div');
   thBox.className = 'bib-panel';
   const thTitle = document.createElement('div');
