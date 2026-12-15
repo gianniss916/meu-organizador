@@ -649,7 +649,7 @@ export function renderHoje(container, ctx) {
     });
 
     const rowTools = document.createElement('div');
-    rowTools.style.cssText = 'display:flex; gap:8px; margin-top:8px; flex-wrap:wrap;';
+    rowTools.style.cssText = 'display:flex; gap:8px; margin-top:8px; flex-wrap:wrap; align-items:center;';
     const addB = document.createElement('button');
     addB.className = 'btn'; addB.textContent = '+ Bloco hoje';
     addB.onclick = () => {
@@ -661,6 +661,24 @@ export function renderHoje(container, ctx) {
     resetB.onclick = () => { delete org.routine.overrides[today]; saveOrg(); };
     rowTools.append(addB, resetB);
 
+    if ((org.routine.dayTemplates || []).length) {
+      const selTpl = document.createElement('select');
+      selTpl.className = 'inp'; selTpl.style.width = 'auto';
+      const o0 = document.createElement('option'); o0.value = ''; o0.textContent = 'Aplicar molde só hoje...';
+      selTpl.appendChild(o0);
+      org.routine.dayTemplates.forEach((tpl) => {
+        const o = document.createElement('option'); o.value = tpl.id; o.textContent = tpl.name;
+        selTpl.appendChild(o);
+      });
+      selTpl.onchange = () => {
+        const found = org.routine.dayTemplates.find((x) => x.id === selTpl.value);
+        if (!found) return;
+        org.routine.overrides[today] = found.blocks.map((b) => ({ ...b, id: uid('rb') }));
+        saveOrg();
+      };
+      rowTools.appendChild(selTpl);
+    }
+
     ed.append(listEl, rowTools);
     container.appendChild(ed);
   }
@@ -669,6 +687,8 @@ export function renderHoje(container, ctx) {
   const slottedIds = new Set();
   const todaySlots = org.routine.slots?.[today] || {};
   blocks.forEach((b) => (todaySlots[b.id] || []).forEach((tid) => slottedIds.add(tid)));
+
+  const allocatedHabitIds = new Set(blocks.map((b) => b.habitId).filter(Boolean));
 
   const timedTasks = todayTasks.filter((t) => t.dueTime && !slottedIds.has(t.id));
   const unslottedTasks = todayTasks.filter((t) => !t.dueTime && !slottedIds.has(t.id));
@@ -689,6 +709,47 @@ export function renderHoje(container, ctx) {
     if (m < 720) return 'manha';
     if (m < 1080) return 'tarde';
     return 'noite';
+  };
+
+  const getBlockHabitState = (habitId) => {
+    if (!habitId) return null;
+    if (habitId === '__biblia__') {
+      return {
+        done: !!bibleToday?.done,
+        sub: bibleToday ? `${bibleToday.desc} (Dia ${bibleToday.d})` : 'Leitura bíblica',
+        toggle: (checked) => {
+          org.bibleConfig.logs = org.bibleConfig.logs || {};
+          if (checked) org.bibleConfig.logs[today] = true;
+          else delete org.bibleConfig.logs[today];
+          if (bibleToday) saveBiblia(toggleBibleDayInData(biblia, bibleToday.planId, bibleToday.d, checked));
+          saveOrg();
+        }
+      };
+    }
+    if (habitId === '__livros__') {
+      return {
+        done: !!org.bookConfig.logs?.[today],
+        sub: readingBooks.length ? readingBooks.map((b) => b.title).join(' · ') : 'Leitura de livros',
+        toggle: (checked) => {
+          org.bookConfig.logs = org.bookConfig.logs || {};
+          if (checked) org.bookConfig.logs[today] = true;
+          else delete org.bookConfig.logs[today];
+          saveOrg();
+        }
+      };
+    }
+    const h = org.habits.good.find((x) => x.id === habitId);
+    if (!h) return null;
+    return {
+      done: !!h.logs?.[today],
+      sub: '',
+      toggle: (checked) => {
+        if (!h.logs) h.logs = {};
+        if (checked) h.logs[today] = true;
+        else delete h.logs[today];
+        saveOrg();
+      }
+    };
   };
 
   const renderHabitPill = (h) => {
@@ -851,9 +912,9 @@ export function renderHoje(container, ctx) {
   periods.forEach((per) => {
     const pBlocks = blocks.filter((b) => getPeriodOfHour(b.start) === per.key);
     const pTimedTasks = timedTasks.filter((t) => getPeriodOfHour(t.dueTime) === per.key);
-    const pHabits = todayHabits.filter((h) => (h.period || 'qualquer') === per.key);
-    const hasBible = bibleToday && biblePeriod === per.key;
-    const hasBook = showBookToday && bookPeriod === per.key;
+    const pHabits = todayHabits.filter((h) => !allocatedHabitIds.has(h.id) && (h.period || 'qualquer') === per.key);
+    const hasBible = bibleToday && biblePeriod === per.key && !allocatedHabitIds.has('__biblia__');
+    const hasBook = showBookToday && bookPeriod === per.key && !allocatedHabitIds.has('__livros__');
     const hasWeight = weightPeriod === per.key;
 
     if (!pBlocks.length && !pTimedTasks.length && !pHabits.length && !hasBible && !hasBook && !hasWeight) return;
@@ -865,7 +926,13 @@ export function renderHoje(container, ctx) {
       (!hasBible || bibleToday.done) &&
       (!hasBook || !!org.bookConfig.logs?.[today]) &&
       (!hasWeight || !!evoToday.todayWeight) &&
-      pBlocks.every((b) => (todaySlots[b.id] || []).every((id) => org.tasks.find((t) => t.id === id)?.done));
+      pBlocks.every((b) => {
+        const tids = todaySlots[b.id] || [];
+        const tasksOk = tids.every((id) => org.tasks.find((t) => t.id === id)?.done);
+        const hState = getBlockHabitState(b.habitId);
+        const habOk = !hState || hState.done;
+        return tasksOk && habOk;
+      });
 
     const isPastPeriod = nowTime >= per.endTime && allDoneInPeriod;
 
@@ -920,15 +987,26 @@ export function renderHoje(container, ctx) {
 
       const slotTaskIds = todaySlots[b.id] || [];
       const slotTasks = slotTaskIds.map((id) => org.tasks.find((t) => t.id === id)).filter(Boolean);
+      const hState = getBlockHabitState(b.habitId);
       const isNow = nowTime >= b.start && nowTime < b.end;
-      const isPast = b.end <= nowTime && slotTasks.every((t) => t.done);
+      const isPast = b.end <= nowTime && slotTasks.every((t) => t.done) && (!hState || hState.done);
 
       const bCard = document.createElement('div');
-      bCard.className = 'tl-block' + (isNow ? ' now' : '') + (isPast ? ' past' : '');
+      bCard.className = 'tl-block' + (isNow ? ' now' : '') + (isPast ? ' past' : '') + (hState?.done ? ' hab-done' : '');
       bCard.style.borderLeftColor = b.color || 'var(--accent)';
 
       const bTop = document.createElement('div');
       bTop.className = 'tl-block-head';
+
+      if (hState) {
+        const hCb = document.createElement('input');
+        hCb.type = 'checkbox';
+        hCb.className = 'tl-hab-check';
+        hCb.checked = hState.done;
+        hCb.onchange = () => hState.toggle(hCb.checked);
+        bTop.appendChild(hCb);
+      }
+
       const tm = document.createElement('span');
       tm.className = 'tl-time';
       tm.textContent = `${b.start} – ${b.end}`;
@@ -943,6 +1021,15 @@ export function renderHoje(container, ctx) {
         bTop.appendChild(nowBadge);
       }
       bCard.appendChild(bTop);
+
+      if (hState?.sub) {
+        const hSub = document.createElement('div');
+        hSub.className = 'sub';
+        hSub.style.fontSize = '12.5px';
+        hSub.style.marginTop = '3px';
+        hSub.textContent = hState.sub;
+        bCard.appendChild(hSub);
+      }
 
       if (slotTasks.length) {
         const listEl = document.createElement('div');
@@ -985,7 +1072,6 @@ export function renderHoje(container, ctx) {
   }
   colMain.appendChild(timelineSec);
 
-  // Radar da Faculdade no Hoje (provas nos próximos 7 dias + próximo bloco da Fila de Estudo)
   const exams7 = fac.exams
     .filter((ex) => !ex.done && ex.date >= today && daysBetween(today, ex.date) <= 7)
     .sort((a, b) => a.date.localeCompare(b.date));
@@ -1096,9 +1182,9 @@ export function renderHoje(container, ctx) {
   }
   colSide.appendChild(tasksSec);
 
-  const flexHabits = todayHabits.filter((h) => (h.period || 'qualquer') === 'qualquer');
-  const flexBible = bibleToday && biblePeriod === 'qualquer';
-  const flexBook = showBookToday && bookPeriod === 'qualquer';
+  const flexHabits = todayHabits.filter((h) => !allocatedHabitIds.has(h.id) && (h.period || 'qualquer') === 'qualquer');
+  const flexBible = bibleToday && biblePeriod === 'qualquer' && !allocatedHabitIds.has('__biblia__');
+  const flexBook = showBookToday && bookPeriod === 'qualquer' && !allocatedHabitIds.has('__livros__');
   if (flexHabits.length || flexBible || flexBook) {
     const hSec = document.createElement('section');
     hSec.className = 'hoje-section';
