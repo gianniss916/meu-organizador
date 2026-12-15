@@ -8,6 +8,7 @@ let timerState = {
   plannedMinutes: 25,
   endAt: null,
   intervalId: null,
+  lastTickSec: null,
   wakeLock: null,
   selectedTaskId: '',
   selectedSubjectId: '',
@@ -18,12 +19,20 @@ let timerState = {
 };
 
 let activeMount = null;
+let sharedAudioCtx = null;
+
+function getAudioCtx() {
+  const Ctx = window.AudioContext || window.webkitAudioContext;
+  if (!Ctx) return null;
+  if (!sharedAudioCtx) sharedAudioCtx = new Ctx();
+  if (sharedAudioCtx.state === 'suspended') sharedAudioCtx.resume().catch(() => {});
+  return sharedAudioCtx;
+}
 
 function playBeep() {
   try {
-    const Ctx = window.AudioContext || window.webkitAudioContext;
-    if (!Ctx) return;
-    const ctx = new Ctx();
+    const ctx = getAudioCtx();
+    if (!ctx) return;
     [0, 0.25].forEach((delay) => {
       const osc = ctx.createOscillator();
       const gain = ctx.createGain();
@@ -35,6 +44,23 @@ function playBeep() {
       osc.start(ctx.currentTime + delay);
       osc.stop(ctx.currentTime + delay + 0.22);
     });
+  } catch (e) {}
+}
+
+function playSoftTick() {
+  try {
+    const ctx = getAudioCtx();
+    if (!ctx) return;
+    const osc = ctx.createOscillator();
+    const gain = ctx.createGain();
+    osc.type = 'triangle';
+    osc.frequency.value = 950;
+    gain.gain.setValueAtTime(0.032, ctx.currentTime);
+    gain.gain.exponentialRampToValueAtTime(0.001, ctx.currentTime + 0.018);
+    osc.connect(gain);
+    gain.connect(ctx.destination);
+    osc.start(ctx.currentTime);
+    osc.stop(ctx.currentTime + 0.02);
   } catch (e) {}
 }
 
@@ -104,14 +130,12 @@ export function renderPomodoro(container, ctx) {
     timerState.plannedMinutes = mins;
   }
 
-  // Fila Inteligente de Hoje (reordenada se houver itens pulados)
   const queue = buildTodayStudyQueue(fac, org, cfg.focusMin);
   const orderedBlocks = [
     ...queue.blocks.filter((b) => !timerState.skippedKeys.includes(`${b.idx}-${b.subjectId}`)),
     ...queue.blocks.filter((b) => timerState.skippedKeys.includes(`${b.idx}-${b.subjectId}`))
   ];
 
-  // Auto-seleciona o próximo bloco da fila se nada estiver selecionado
   if (!timerState.running && !timerState.selectedSubjectId && !timerState.selectedTaskId && orderedBlocks.length) {
     const nextIdx = Math.min(queue.doneCount, orderedBlocks.length - 1);
     const nextBk = orderedBlocks[nextIdx];
@@ -147,6 +171,7 @@ export function renderPomodoro(container, ctx) {
   });
 
   const clockEl = document.createElement('div');
+  clockEl.id = 'pomoClockEl';
   clockEl.className = 'pomo-clock';
   clockEl.textContent = formatClock(timerState.remainingMs);
 
@@ -154,7 +179,6 @@ export function renderPomodoro(container, ctx) {
   linkWrap.className = 'edit-form';
   linkWrap.style.marginTop = '12px';
 
-  // Seletor de Matéria da UEM
   const selSubj = document.createElement('select');
   selSubj.className = 'inp';
   const os0 = document.createElement('option');
@@ -175,7 +199,6 @@ export function renderPomodoro(container, ctx) {
     renderPomodoro(container, ctx);
   };
 
-  // Seletor de Tarefa
   const selTask = document.createElement('select');
   selTask.className = 'inp';
   const o0 = document.createElement('option');
@@ -191,28 +214,34 @@ export function renderPomodoro(container, ctx) {
 
   linkWrap.append(selSubj, selTask);
 
+  const recordSession = (minsDone) => {
+    const task = org.tasks.find((t) => t.id === timerState.selectedTaskId);
+    cfg.sessions.unshift({
+      id: uid('ps'),
+      date: todayIso(),
+      minutes: minsDone,
+      taskId: task?.id || '',
+      taskTitle: task?.title || '',
+      subjectId: timerState.selectedSubjectId || '',
+      subjectName: timerState.selectedSubjectName || '',
+      examId: timerState.selectedExamId || '',
+      examTitle: timerState.selectedExamTitle || '',
+      at: Date.now()
+    });
+  };
+
   const finishCycle = () => {
     clearInterval(timerState.intervalId);
     timerState.intervalId = null;
     timerState.running = false;
+    timerState.lastTickSec = null;
     releaseWakeLock();
+    document.title = 'Meu Organizador';
 
     if (cfg.sound) playBeep();
     if (timerState.phase === 'focus') {
-      const task = org.tasks.find((t) => t.id === timerState.selectedTaskId);
       const minsDone = timerState.plannedMinutes || cfg.focusMin;
-      cfg.sessions.unshift({
-        id: uid('ps'),
-        date: todayIso(),
-        minutes: minsDone,
-        taskId: task?.id || '',
-        taskTitle: task?.title || '',
-        subjectId: timerState.selectedSubjectId || '',
-        subjectName: timerState.selectedSubjectName || '',
-        examId: timerState.selectedExamId || '',
-        examTitle: timerState.selectedExamTitle || '',
-        at: Date.now()
-      });
+      recordSession(minsDone);
       sendNotice('Pomodoro concluído!', `${minsDone} min de foco registrados.`);
       toast(`+${minsDone} min registrados!`);
       timerState.phase = 'break';
@@ -228,7 +257,7 @@ export function renderPomodoro(container, ctx) {
       timerState.phase = 'focus';
       timerState.remainingMs = cfg.focusMin * 60000;
       timerState.plannedMinutes = cfg.focusMin;
-      renderPomodoro(container, ctx);
+      if (activeMount) renderPomodoro(activeMount.container, activeMount.ctx);
     }
   };
 
@@ -240,10 +269,22 @@ export function renderPomodoro(container, ctx) {
       return;
     }
     timerState.remainingMs = rem;
-    clockEl.textContent = formatClock(rem);
+    const sec = Math.ceil(rem / 1000);
+    const formatted = formatClock(rem);
+    const el = document.getElementById('pomoClockEl');
+    if (el) el.textContent = formatted;
+    document.title = `${formatted}${timerState.selectedSubjectName ? ' · ' + timerState.selectedSubjectName : ' · Foco'}`;
+
+    if (sec !== timerState.lastTickSec) {
+      timerState.lastTickSec = sec;
+      if (activeMount?.ctx?.org?.pomodoro?.tickSound && timerState.phase === 'focus') {
+        playSoftTick();
+      }
+    }
   };
 
   const startTimer = (customMins = null) => {
+    getAudioCtx();
     if ('Notification' in window && Notification.permission === 'default') {
       Notification.requestPermission().catch(() => {});
     }
@@ -253,9 +294,11 @@ export function renderPomodoro(container, ctx) {
       timerState.plannedMinutes = customMins;
     }
     timerState.running = true;
+    timerState.lastTickSec = Math.ceil(timerState.remainingMs / 1000);
     timerState.endAt = Date.now() + timerState.remainingMs;
     acquireWakeLock(cfg.wakeLock);
-    timerState.intervalId = setInterval(tick, 500);
+    clearInterval(timerState.intervalId);
+    timerState.intervalId = setInterval(tick, 250);
     renderPomodoro(container, ctx);
   };
 
@@ -271,8 +314,10 @@ export function renderPomodoro(container, ctx) {
       clearInterval(timerState.intervalId);
       timerState.intervalId = null;
       timerState.running = false;
+      timerState.lastTickSec = null;
       timerState.remainingMs = Math.max(0, timerState.endAt - Date.now());
       releaseWakeLock();
+      document.title = 'Meu Organizador';
       renderPomodoro(container, ctx);
     } else {
       startTimer(null);
@@ -286,7 +331,9 @@ export function renderPomodoro(container, ctx) {
     clearInterval(timerState.intervalId);
     timerState.intervalId = null;
     timerState.running = false;
+    timerState.lastTickSec = null;
     releaseWakeLock();
+    document.title = 'Meu Organizador';
     const mins = timerState.phase === 'focus' ? cfg.focusMin : cfg.breakMin;
     timerState.remainingMs = mins * 60000;
     timerState.plannedMinutes = mins;
@@ -295,8 +342,28 @@ export function renderPomodoro(container, ctx) {
 
   ctrlRow.append(startBtn, resetBtn);
 
-  // Botão TDAH: Aquecimento 10 min (quando parado)
-  if (!timerState.running && timerState.phase === 'focus' && cfg.focusMin > 10) {
+  // Salvar parcial quando pausado (se já correu >= 1 min)
+  const elapsedMs = (timerState.plannedMinutes * 60000) - timerState.remainingMs;
+  const elapsedMin = Math.round(elapsedMs / 60000);
+  if (!timerState.running && timerState.phase === 'focus' && elapsedMin >= 1) {
+    const partialBtn = document.createElement('button');
+    partialBtn.className = 'btn mini';
+    partialBtn.textContent = `✓ Salvar parcial (+${elapsedMin} min)`;
+    partialBtn.onclick = () => {
+      recordSession(elapsedMin);
+      timerState.remainingMs = cfg.focusMin * 60000;
+      timerState.plannedMinutes = cfg.focusMin;
+      timerState.selectedSubjectId = '';
+      timerState.selectedSubjectName = '';
+      timerState.selectedExamId = '';
+      timerState.selectedExamTitle = '';
+      toast(`+${elapsedMin} min parciais salvos!`);
+      saveOrg();
+    };
+    ctrlRow.appendChild(partialBtn);
+  }
+
+  if (!timerState.running && timerState.phase === 'focus' && cfg.focusMin > 10 && elapsedMin === 0) {
     const warmBtn = document.createElement('button');
     warmBtn.className = 'btn mini';
     warmBtn.style.marginBottom = '10px';
@@ -307,7 +374,6 @@ export function renderPomodoro(container, ctx) {
     card.append(phaseRow, clockEl, ctrlRow);
   }
 
-  // 🧠 Estacionamento de distrações (joga direto no Inbox sem sair da tela!)
   const parkRow = document.createElement('div');
   parkRow.className = 'pomo-parking';
   const parkInp = document.createElement('input');
@@ -377,14 +443,14 @@ export function renderPomodoro(container, ctx) {
       cfg.wakeLock = v;
       if (timerState.running) { if (v) acquireWakeLock(true); else releaseWakeLock(); }
     }),
-    mkT('Som ao terminar', cfg.sound, (v) => { cfg.sound = v; })
+    mkT('Som ao terminar', cfg.sound, (v) => { cfg.sound = v; }),
+    mkT('Tique-taque suave de relógio', !!cfg.tickSound, (v) => { cfg.tickSound = v; })
   );
 
   cfgBox.append(rowMin, toggles);
   card.append(linkWrap, parkRow, cfgBox);
   container.appendChild(card);
 
-  // Fila Inteligente de Hoje (com barra de progresso)
   if (orderedBlocks.length) {
     const qPct = Math.min(100, Math.round((queue.doneCount / orderedBlocks.length) * 100));
     const qBox = document.createElement('div');
@@ -436,7 +502,6 @@ export function renderPomodoro(container, ctx) {
     container.appendChild(qBox);
   }
 
-  // Resumo do tempo focado
   const today = todayIso();
   const weekStart = addDaysIso(today, -6);
   const todayMin = cfg.sessions.filter((s) => s.date === today).reduce((a, s) => a + s.minutes, 0);
