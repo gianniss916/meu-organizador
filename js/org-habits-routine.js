@@ -31,6 +31,11 @@ function nowLocalInputStr() {
   return `${d.getFullYear()}-${pad(d.getMonth() + 1)}-${pad(d.getDate())}T${pad(d.getHours())}:${pad(d.getMinutes())}`;
 }
 
+function syncActiveProfileWeekly(org) {
+  const prof = org.routine.profiles?.find((p) => p.id === org.routine.activeProfileId);
+  if (prof) prof.weekly = JSON.parse(JSON.stringify(org.routine.weekly));
+}
+
 function openConfigHabitModal(titleText, cfg, onSave) {
   habitsEditing = true;
   const backdrop = document.createElement('div');
@@ -324,7 +329,6 @@ export function renderHabitos(container, ctx) {
   const gridGood = document.createElement('div');
   gridGood.className = 'habits-grid';
 
-  // 1. Bíblia
   org.bibleConfig.logs = org.bibleConfig.logs || {};
   const bibleToday = getBibleInfoForDate(biblia, today);
   if (bibleToday?.done && org.bibleConfig.logs[today] !== true) {
@@ -357,7 +361,6 @@ export function renderHabitos(container, ctx) {
     }
   }));
 
-  // 2. Livros
   org.bookConfig.logs = org.bookConfig.logs || {};
   const readingBooks = normalizeLivrosData(livros).books.filter((b) => b.status === 'reading');
   let bkDone21 = 0;
@@ -384,7 +387,6 @@ export function renderHabitos(container, ctx) {
     }
   }));
 
-  // 3. Pesagem matinal (ligada direto em Evolução.weights)
   const evoData = normalizeEvolucaoData(evolucao);
   const wLogs = {};
   evoData.weights.forEach((w) => { wLogs[w.date] = true; });
@@ -414,7 +416,6 @@ export function renderHabitos(container, ctx) {
     }
   }));
 
-  // 4. Hábitos personalizados
   org.habits.good.forEach((h) => {
     let scheduled = 0, completed = 0;
     const daysSet = new Set(h.days || [0,1,2,3,4,5,6]);
@@ -531,7 +532,142 @@ export function renderHabitos(container, ctx) {
   }
 }
 
-function openRoutineBlockModal(org, dayIdx, existing, defaultStart, onSave) {
+function getAllAllocatableHabits(org) {
+  return [
+    { id: '__biblia__', label: '📖 Leitura da Bíblia' },
+    { id: '__livros__', label: '📚 Leitura de Livros' },
+    ...org.habits.good.map((h) => ({ id: h.id, label: `🎯 ${h.title}`, rawTitle: h.title }))
+  ];
+}
+
+function openDayTemplatesModal(org, onSave) {
+  habitsEditing = true;
+  const backdrop = document.createElement('div');
+  backdrop.className = 'modal-backdrop';
+  const box = document.createElement('div');
+  box.className = 'modal-box';
+  const close = () => { habitsEditing = false; backdrop.remove(); };
+  backdrop.onclick = (e) => { if (e.target === backdrop) close(); };
+
+  const h = document.createElement('h2');
+  h.textContent = '📋 Moldes de Dia (ex.: Dia de Prova)';
+
+  // Criar novo molde a partir de um dia da semana atual
+  const mkWrap = document.createElement('div');
+  mkWrap.className = 'bib-panel';
+  mkWrap.style.marginBottom = '4px';
+  mkWrap.innerHTML = '<div class="sub" style="margin-bottom:6px;">Salvar um dia desta rotina como molde reutilizável:</div>';
+  const rNew = document.createElement('div');
+  rNew.className = 'edit-row';
+  const selDay = document.createElement('select');
+  selDay.className = 'inp';
+  WEEKDAYS_FULL.forEach((w, idx) => {
+    const o = document.createElement('option'); o.value = idx; o.textContent = w;
+    if (idx === routineSelectedDay) o.selected = true;
+    selDay.appendChild(o);
+  });
+  const inName = document.createElement('input');
+  inName.className = 'inp'; inName.placeholder = 'Nome (ex: Dia de Prova)';
+  rNew.append(selDay, inName);
+
+  const btnCreate = document.createElement('button');
+  btnCreate.className = 'btn primary full';
+  btnCreate.style.marginTop = '8px';
+  btnCreate.textContent = 'Salvar dia como molde';
+  btnCreate.onclick = () => {
+    const name = inName.value.trim();
+    if (!name) { inName.focus(); return; }
+    const blocks = JSON.parse(JSON.stringify(org.routine.weekly[String(selDay.value)] || []));
+    org.routine.dayTemplates = org.routine.dayTemplates || [];
+    org.routine.dayTemplates.push({ id: uid('dt'), name, blocks });
+    inName.value = '';
+    close(); onSave();
+  };
+  mkWrap.append(rNew, btnCreate);
+  box.append(h, mkWrap);
+
+  // Lista de moldes salvos
+  const templates = org.routine.dayTemplates || [];
+  if (!templates.length) {
+    const p = document.createElement('div'); p.className = 'sub';
+    p.textContent = 'Nenhum molde de dia salvo ainda.';
+    box.appendChild(p);
+  } else {
+    templates.forEach((tpl, tIdx) => {
+      const card = document.createElement('div');
+      card.className = 'tpl-row';
+      card.innerHTML = `<div><strong>${tpl.name}</strong><div class="sub">${tpl.blocks.length} blocos</div></div>`;
+
+      // Escolher dias da semana para aplicar
+      const applyWrap = document.createElement('div');
+      applyWrap.style.cssText = 'display:grid; gap:6px; margin-top:6px;';
+      const wdSel = new Set([routineSelectedDay]);
+      const wdPicker = document.createElement('div');
+      wdPicker.className = 'wd-picker';
+      WEEKDAYS_SHORT.forEach((w, dIdx) => {
+        const b = document.createElement('button');
+        b.type = 'button';
+        b.className = 'wd-btn' + (wdSel.has(dIdx) ? ' on' : '');
+        b.textContent = w[0];
+        b.onclick = () => {
+          if (wdSel.has(dIdx)) wdSel.delete(dIdx);
+          else wdSel.add(dIdx);
+          b.classList.toggle('on', wdSel.has(dIdx));
+        };
+        wdPicker.appendChild(b);
+      });
+
+      const actRow = document.createElement('div');
+      actRow.style.cssText = 'display:flex; gap:6px; flex-wrap:wrap;';
+      const applyWeekBtn = document.createElement('button');
+      applyWeekBtn.className = 'btn mini primary';
+      applyWeekBtn.textContent = 'Aplicar nos dias marcados';
+      applyWeekBtn.onclick = () => {
+        if (!wdSel.size) return;
+        wdSel.forEach((dIdx) => {
+          org.routine.weekly[String(dIdx)] = tpl.blocks.map((b) => ({ ...b, id: uid('rb'), seriesId: uid('ser') }));
+        });
+        syncActiveProfileWeekly(org);
+        close(); onSave();
+      };
+
+      const inDate = document.createElement('input');
+      inDate.type = 'date'; inDate.className = 'inp'; inDate.value = todayIso(); inDate.style.width = '140px';
+      const applyDateBtn = document.createElement('button');
+      applyDateBtn.className = 'btn mini';
+      applyDateBtn.textContent = 'Aplicar só nesta data';
+      applyDateBtn.onclick = () => {
+        if (!inDate.value) return;
+        org.routine.overrides[inDate.value] = tpl.blocks.map((b) => ({ ...b, id: uid('rb') }));
+        close(); onSave();
+      };
+
+      const delBtn = document.createElement('button');
+      delBtn.className = 'btn mini danger'; delBtn.textContent = 'Excluir';
+      delBtn.onclick = () => {
+        org.routine.dayTemplates.splice(tIdx, 1);
+        close(); onSave();
+      };
+
+      actRow.append(applyWeekBtn, inDate, applyDateBtn, delBtn);
+      applyWrap.append(wdPicker, actRow);
+      card.appendChild(applyWrap);
+      box.appendChild(card);
+    });
+  }
+
+  const foot = document.createElement('div');
+  foot.className = 'modal-foot';
+  const closeBtn = document.createElement('button');
+  closeBtn.className = 'btn'; closeBtn.textContent = 'Fechar';
+  closeBtn.onclick = close;
+  foot.appendChild(closeBtn);
+  box.appendChild(foot);
+  backdrop.appendChild(box);
+  document.body.appendChild(backdrop);
+}
+
+function openRoutineBlockModal(org, dayIdx, existing, defaultStart, prefillHabit, onSave) {
   habitsEditing = true;
   const isNew = !existing;
   const startDef = defaultStart || '08:00';
@@ -540,10 +676,11 @@ function openRoutineBlockModal(org, dayIdx, existing, defaultStart, onSave) {
   const blk = existing ? JSON.parse(JSON.stringify(existing)) : {
     id: uid('rb'),
     seriesId: uid('ser'),
-    title: '',
+    title: prefillHabit ? prefillHabit.rawTitle || prefillHabit.label.replace(/^[^\wÀ-ÿ]+\s*/, '') : '',
     start: startDef,
     end: endDef,
     kind: 'fixed',
+    habitId: prefillHabit ? prefillHabit.id : '',
     color: LIST_COLORS[0]
   };
 
@@ -569,7 +706,7 @@ function openRoutineBlockModal(org, dayIdx, existing, defaultStart, onSave) {
 
   const inTitle = document.createElement('input');
   inTitle.className = 'inp';
-  inTitle.placeholder = 'Ex.: Dormir, Aula UEM, Estudo, Treino...';
+  inTitle.placeholder = 'Ex.: Dormir, Bíblia, Treino, Estudo...';
   inTitle.value = blk.title;
 
   const rowT = document.createElement('div');
@@ -586,6 +723,25 @@ function openRoutineBlockModal(org, dayIdx, existing, defaultStart, onSave) {
     if (blk.kind === v) o.selected = true;
     selKind.appendChild(o);
   });
+
+  // Vincular a um Hábito (opcional)
+  const selHabit = document.createElement('select');
+  selHabit.className = 'inp';
+  const oh0 = document.createElement('option');
+  oh0.value = ''; oh0.textContent = 'Vincular a um Hábito (opcional): Nenhum';
+  selHabit.appendChild(oh0);
+  getAllAllocatableHabits(org).forEach((hb) => {
+    const o = document.createElement('option');
+    o.value = hb.id; o.textContent = hb.label;
+    if (blk.habitId === hb.id) o.selected = true;
+    selHabit.appendChild(o);
+  });
+  selHabit.onchange = () => {
+    if (selHabit.value && !inTitle.value.trim()) {
+      const found = getAllAllocatableHabits(org).find((x) => x.id === selHabit.value);
+      if (found) inTitle.value = found.rawTitle || found.label.replace(/^[^\wÀ-ÿ]+\s*/, '');
+    }
+  };
 
   const wdHead = document.createElement('div');
   wdHead.className = 'sec-head';
@@ -648,6 +804,7 @@ function openRoutineBlockModal(org, dayIdx, existing, defaultStart, onSave) {
     del.onclick = () => {
       const arr = org.routine.weekly[String(dayIdx)] || [];
       org.routine.weekly[String(dayIdx)] = arr.filter((x) => x.id !== blk.id);
+      syncActiveProfileWeekly(org);
       close(); onSave();
     };
     foot.appendChild(del);
@@ -660,6 +817,7 @@ function openRoutineBlockModal(org, dayIdx, existing, defaultStart, onSave) {
         for (let d = 0; d < 7; d++) {
           org.routine.weekly[String(d)] = (org.routine.weekly[String(d)] || []).filter((x) => x.seriesId !== existing.seriesId);
         }
+        syncActiveProfileWeekly(org);
         close(); onSave();
       };
       foot.appendChild(delAll);
@@ -683,6 +841,7 @@ function openRoutineBlockModal(org, dayIdx, existing, defaultStart, onSave) {
       start: inS.value,
       end: inE.value,
       kind: selKind.value,
+      habitId: selHabit.value || '',
       color: blk.color
     };
 
@@ -703,10 +862,11 @@ function openRoutineBlockModal(org, dayIdx, existing, defaultStart, onSave) {
       }
     }
 
+    syncActiveProfileWeekly(org);
     close(); onSave();
   };
   foot.append(cancel, save);
-  box.append(h, inTitle, rowT, selKind, wdHead, wdRow, colorRow, foot);
+  box.append(h, inTitle, rowT, selKind, selHabit, wdHead, wdRow, colorRow, foot);
   backdrop.appendChild(box);
   document.body.appendChild(backdrop);
   inTitle.focus();
@@ -780,7 +940,7 @@ export function renderRotina(container, ctx) {
 
   const top = document.createElement('div');
   top.className = 'mod-top';
-  top.innerHTML = '<div><h1>Rotina Semanal</h1><div class="sub">Faixas iguais contínuas são comprimidas automaticamente</div></div>';
+  top.innerHTML = '<div><h1>Rotina Semanal</h1><div class="sub">Perfis de semana, moldes de dia e alocação de hábitos</div></div>';
 
   const btns = document.createElement('div');
   btns.style.cssText = 'display:flex; gap:6px; flex-wrap:wrap;';
@@ -788,16 +948,111 @@ export function renderRotina(container, ctx) {
   const addBtn = document.createElement('button');
   addBtn.className = 'btn primary';
   addBtn.textContent = '+ Bloco';
-  addBtn.onclick = () => openRoutineBlockModal(org, routineSelectedDay, null, '08:00', saveOrg);
+  addBtn.onclick = () => openRoutineBlockModal(org, routineSelectedDay, null, '08:00', null, saveOrg);
+
+  const tplBtn = document.createElement('button');
+  tplBtn.className = 'btn';
+  tplBtn.textContent = '📋 Moldes de dia';
+  tplBtn.onclick = () => openDayTemplatesModal(org, saveOrg);
 
   const toggleWeekBtn = document.createElement('button');
   toggleWeekBtn.className = 'btn mobile-only' + (routineMobileWeek ? ' on' : '');
   toggleWeekBtn.textContent = routineMobileWeek ? '1 Dia' : 'Semana';
   toggleWeekBtn.onclick = () => { routineMobileWeek = !routineMobileWeek; renderRotina(container, ctx); };
 
-  btns.append(addBtn, toggleWeekBtn);
+  btns.append(addBtn, tplBtn, toggleWeekBtn);
   top.appendChild(btns);
   container.appendChild(top);
+
+  // Barra de Perfis de Rotina (Férias / Semestre UEM / Padrão)
+  const profBar = document.createElement('div');
+  profBar.className = 'routine-profile-bar';
+  const selProf = document.createElement('select');
+  selProf.className = 'inp';
+  selProf.style.width = 'auto';
+  selProf.style.minWidth = '180px';
+  org.routine.profiles.forEach((p) => {
+    const o = document.createElement('option');
+    o.value = p.id; o.textContent = `Perfil: ${p.name}`;
+    if (p.id === org.routine.activeProfileId) o.selected = true;
+    selProf.appendChild(o);
+  });
+  selProf.onchange = () => {
+    syncActiveProfileWeekly(org);
+    org.routine.activeProfileId = selProf.value;
+    const target = org.routine.profiles.find((p) => p.id === selProf.value);
+    if (target) org.routine.weekly = JSON.parse(JSON.stringify(target.weekly));
+    saveOrg();
+  };
+
+  const newProfBtn = document.createElement('button');
+  newProfBtn.className = 'btn mini';
+  newProfBtn.textContent = '+ Novo perfil';
+  newProfBtn.onclick = () => {
+    const name = prompt('Nome do novo perfil de rotina (ex.: Férias, Semestre UEM):');
+    if (!name || !name.trim()) return;
+    syncActiveProfileWeekly(org);
+    const copyCur = confirm('Quer copiar os blocos do perfil atual para começar? (Cancelar = começa vazio)');
+    const emptyW = { '0': [], '1': [], '2': [], '3': [], '4': [], '5': [], '6': [] };
+    const newW = copyCur ? JSON.parse(JSON.stringify(org.routine.weekly)) : emptyW;
+    const newId = uid('prf');
+    org.routine.profiles.push({ id: newId, name: name.trim(), weekly: newW });
+    org.routine.activeProfileId = newId;
+    org.routine.weekly = JSON.parse(JSON.stringify(newW));
+    saveOrg();
+  };
+
+  const renProfBtn = document.createElement('button');
+  renProfBtn.className = 'btn mini';
+  renProfBtn.textContent = 'Renomear';
+  renProfBtn.onclick = () => {
+    const cur = org.routine.profiles.find((p) => p.id === org.routine.activeProfileId);
+    if (!cur) return;
+    const name = prompt('Novo nome do perfil:', cur.name);
+    if (!name || !name.trim()) return;
+    cur.name = name.trim();
+    saveOrg();
+  };
+
+  profBar.append(selProf, newProfBtn, renProfBtn);
+  if (org.routine.profiles.length > 1) {
+    const delProfBtn = document.createElement('button');
+    delProfBtn.className = 'btn mini danger';
+    delProfBtn.textContent = 'Excluir perfil';
+    delProfBtn.onclick = () => {
+      const cur = org.routine.profiles.find((p) => p.id === org.routine.activeProfileId);
+      if (!cur || !confirm(`Excluir o perfil "${cur.name}"?`)) return;
+      org.routine.profiles = org.routine.profiles.filter((p) => p.id !== cur.id);
+      const next = org.routine.profiles[0];
+      org.routine.activeProfileId = next.id;
+      org.routine.weekly = JSON.parse(JSON.stringify(next.weekly));
+      saveOrg();
+    };
+    profBar.appendChild(delProfBtn);
+  }
+  container.appendChild(profBar);
+
+  // Caixinha de Hábitos para Alocar na Rotina
+  const allocatedIds = new Set(
+    Object.values(org.routine.weekly).flat().map((b) => b.habitId).filter(Boolean)
+  );
+  const unallocatedHabits = getAllAllocatableHabits(org).filter((h) => !allocatedIds.has(h.id));
+  if (unallocatedHabits.length) {
+    const habBox = document.createElement('div');
+    habBox.className = 'routine-habits-bar';
+    const lbl = document.createElement('span');
+    lbl.className = 'sub';
+    lbl.textContent = 'Alocar hábito na rotina:';
+    habBox.appendChild(lbl);
+    unallocatedHabits.forEach((hb) => {
+      const chip = document.createElement('button');
+      chip.className = 'routine-hab-chip';
+      chip.textContent = `+ ${hb.label}`;
+      chip.onclick = () => openRoutineBlockModal(org, routineSelectedDay, null, '08:00', hb, saveOrg);
+      habBox.appendChild(chip);
+    });
+    container.appendChild(habBox);
+  }
 
   if (!routineMobileWeek) {
     const dayTabs = document.createElement('div');
@@ -855,7 +1110,7 @@ export function renderRotina(container, ctx) {
     const head = document.createElement('button');
     head.className = 'routine-col-head' + (dIdx === new Date().getDay() ? ' today' : '');
     head.textContent = WEEKDAYS_SHORT[dIdx];
-    head.onclick = () => { routineSelectedDay = dIdx; openRoutineBlockModal(org, dIdx, null, '08:00', saveOrg); };
+    head.onclick = () => { routineSelectedDay = dIdx; openRoutineBlockModal(org, dIdx, null, '08:00', null, saveOrg); };
 
     const body = document.createElement('div');
     body.className = 'routine-col-body';
@@ -866,7 +1121,7 @@ export function renderRotina(container, ctx) {
       line.className = 'hour-slot' + (band.compressed ? ' compressed' : '');
       line.style.top = `${band.topY}px`;
       line.style.height = `${band.pxHeight}px`;
-      line.onclick = () => openRoutineBlockModal(org, dIdx, null, minToTime(band.startMin), saveOrg);
+      line.onclick = () => openRoutineBlockModal(org, dIdx, null, minToTime(band.startMin), null, saveOrg);
       body.appendChild(line);
     });
 
@@ -878,6 +1133,7 @@ export function renderRotina(container, ctx) {
       const botPx = mapMinToY(eMin, bands);
       const hPx = Math.max(24, botPx - topPx);
       const isCompact = hPx < 42 || (eMin - sMin) <= 40;
+      const prefix = b.habitId === '__biblia__' ? '📖 ' : b.habitId === '__livros__' ? '📚 ' : b.habitId ? '🎯 ' : '';
 
       const el = document.createElement('button');
       el.className = 'r-block' + (isCompact ? ' compact' : '');
@@ -887,18 +1143,18 @@ export function renderRotina(container, ctx) {
       el.style.borderLeft = `3px solid ${b.color || '#8a5a3f'}`;
 
       if (isCompact) {
-        el.textContent = `${b.start}–${b.end} · ${b.title}`;
+        el.textContent = `${b.start}–${b.end} · ${prefix}${b.title}`;
       } else {
         const t1 = document.createElement('div');
         t1.className = 'r-block-title';
-        t1.textContent = b.title;
+        t1.textContent = prefix + b.title;
         const t2 = document.createElement('div');
         t2.className = 'r-block-time';
         t2.textContent = `${b.start}–${b.end}`;
         el.append(t1, t2);
       }
 
-      el.onclick = (e) => { e.stopPropagation(); openRoutineBlockModal(org, dIdx, b, null, saveOrg); };
+      el.onclick = (e) => { e.stopPropagation(); openRoutineBlockModal(org, dIdx, b, null, null, saveOrg); };
       body.appendChild(el);
     });
 
