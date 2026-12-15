@@ -1,10 +1,13 @@
 <!DOCTYPE html>
-<html lang="pt-BR">
+<html lang="pt-BR" data-theme="dark">
 <head>
   <meta charset="UTF-8">
   <meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
-  <meta name="theme-color" content="#8a5a3f">
+  <meta name="theme-color" content="#070708">
   <title>Meu Organizador</title>
+  <link rel="preconnect" href="https://fonts.googleapis.com">
+  <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>
+  <link href="https://fonts.googleapis.com/css2?family=Plus+Jakarta+Sans:wght@500;600;700;800&display=swap" rel="stylesheet">
   <link rel="manifest" href="./manifest.json">
   <link rel="icon" type="image/png" href="./icons/icon-192.png">
   <link rel="apple-touch-icon" href="./icons/icon-192.png">
@@ -44,28 +47,28 @@
           </div>
         </div>
         <div class="top-actions">
-          <button id="themeBtn" class="btn icon-btn" title="Alternar tema">🌙</button>
-          <button id="logoutBtn" class="btn" title="Sair da conta">Sair</button>
+          <button id="themeBtn" class="hidden" aria-hidden="true"></button>
+          <button id="logoutBtn" class="btn mini" title="Sair da conta">Sair</button>
         </div>
       </div>
 
       <nav id="moduleNav" class="mod-nav" aria-label="Módulos principais">
-        <button class="mod-nav-btn active" data-mod="org">📋 Organizador</button>
-        <button class="mod-nav-btn" data-mod="biblia">📖 Bíblia</button>
-        <button class="mod-nav-btn" data-mod="livros">📚 Livros</button>
-        <button class="mod-nav-btn" data-mod="evolucao">💪 Evolução</button>
-        <button class="mod-nav-btn" data-mod="faculdade">🎓 Faculdade</button>
-      </nav>
-
-      <nav id="orgTabs" class="org-tabs">
-        <button class="org-tab active" data-tab="hoje">☀️ Hoje</button>
-        <button class="org-tab" data-tab="tarefas">✓ Tarefas</button>
-        <button class="org-tab" data-tab="calendario">📅 Agenda</button>
-        <button class="org-tab" data-tab="habitos">🎯 Hábitos</button>
-        <button class="org-tab" data-tab="rotina">🗓️ Rotina</button>
-        <button class="org-tab" data-tab="pomodoro">⏱️ Foco</button>
+        <button class="mod-nav-btn active" data-mod="org">Organizador</button>
+        <button class="mod-nav-btn" data-mod="biblia">Bíblia</button>
+        <button class="mod-nav-btn" data-mod="livros">Livros</button>
+        <button class="mod-nav-btn" data-mod="evolucao">Evolução</button>
+        <button class="mod-nav-btn" data-mod="faculdade">Faculdade</button>
       </nav>
     </header>
+
+    <nav id="orgTabs" class="org-tabs" aria-label="Abas do Organizador">
+      <button class="org-tab active" data-tab="hoje"><span>☀️</span><small>Hoje</small></button>
+      <button class="org-tab" data-tab="tarefas"><span>✓</span><small>Tarefas</small></button>
+      <button class="org-tab" data-tab="calendario"><span>📅</span><small>Agenda</small></button>
+      <button class="org-tab" data-tab="habitos"><span>🎯</span><small>Hábitos</small></button>
+      <button class="org-tab" data-tab="rotina"><span>🗓️</span><small>Rotina</small></button>
+      <button class="org-tab" data-tab="pomodoro"><span>⏱️</span><small>Foco</small></button>
+    </nav>
 
     <main id="moduleView" class="container"></main>
   </div>
