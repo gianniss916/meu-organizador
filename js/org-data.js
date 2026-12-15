@@ -49,6 +49,10 @@ export function minToTime(min) {
   return `${String(h).padStart(2, '0')}:${String(m).padStart(2, '0')}`;
 }
 
+function emptyWeek() {
+  return { '0': [], '1': [], '2': [], '3': [], '4': [], '5': [], '6': [] };
+}
+
 export function getInitialOrgData() {
   return {
     lists: [
@@ -59,7 +63,10 @@ export function getInitialOrgData() {
     ],
     tasks: [],
     routine: {
-      weekly: { '0': [], '1': [], '2': [], '3': [], '4': [], '5': [], '6': [] },
+      activeProfileId: 'default',
+      profiles: [{ id: 'default', name: 'Padrão', weekly: emptyWeek() }],
+      dayTemplates: [],
+      weekly: emptyWeek(),
       overrides: {},
       slots: {}
     },
@@ -67,7 +74,7 @@ export function getInitialOrgData() {
     bibleConfig: { period: 'noite', time: '', logs: {}, dismissedYesterday: {} },
     bookConfig: { period: 'noite', time: '', logs: {}, dismissedYesterday: {}, startedAt: todayIso() },
     evoConfig: { weightPeriod: 'manha', photoDismissed: {}, startedAt: todayIso() },
-    pomodoro: { focusMin: 25, breakMin: 5, wakeLock: true, sound: true, sessions: [] },
+    pomodoro: { focusMin: 25, breakMin: 5, wakeLock: true, sound: true, tickSound: false, sessions: [] },
     uemSubjects: []
   };
 }
@@ -75,11 +82,26 @@ export function getInitialOrgData() {
 export function normalizeOrgData(raw) {
   const base = getInitialOrgData();
   if (!raw || typeof raw !== 'object') return base;
+
+  const rawWeekly = { ...emptyWeek(), ...(raw.routine?.weekly || {}) };
+  let profiles = Array.isArray(raw.routine?.profiles) && raw.routine.profiles.length
+    ? raw.routine.profiles
+    : [{ id: 'default', name: 'Padrão', weekly: rawWeekly }];
+  const activeProfileId = profiles.some((p) => p.id === raw.routine?.activeProfileId)
+    ? raw.routine.activeProfileId
+    : profiles[0].id;
+
+  const activeProf = profiles.find((p) => p.id === activeProfileId);
+  if (activeProf) activeProf.weekly = rawWeekly;
+
   return {
     lists: Array.isArray(raw.lists) && raw.lists.length ? raw.lists : base.lists,
     tasks: Array.isArray(raw.tasks) ? raw.tasks : [],
     routine: {
-      weekly: { ...base.routine.weekly, ...(raw.routine?.weekly || {}) },
+      activeProfileId,
+      profiles,
+      dayTemplates: Array.isArray(raw.routine?.dayTemplates) ? raw.routine.dayTemplates : [],
+      weekly: rawWeekly,
       overrides: raw.routine?.overrides || {},
       slots: raw.routine?.slots || {}
     },
@@ -110,6 +132,7 @@ export function normalizeOrgData(raw) {
       breakMin: Number(raw.pomodoro?.breakMin) || 5,
       wakeLock: raw.pomodoro?.wakeLock !== false,
       sound: raw.pomodoro?.sound !== false,
+      tickSound: !!raw.pomodoro?.tickSound,
       sessions: Array.isArray(raw.pomodoro?.sessions) ? raw.pomodoro.sessions : []
     },
     uemSubjects: Array.isArray(raw.uemSubjects) ? raw.uemSubjects : []
