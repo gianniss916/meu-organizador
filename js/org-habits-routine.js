@@ -1073,7 +1073,7 @@ export function renderRotina(container, ctx) {
     maxHour = Math.max(maxHour, Math.ceil(timeToMin(b.end) / 60));
   });
 
-  const isDesktop = window.innerWidth >= 740;
+  const isDesktop = window.matchMedia('(min-width: 740px)').matches;
   const colsToShow = (isDesktop || routineMobileWeek) ? [0, 1, 2, 3, 4, 5, 6] : [routineSelectedDay];
   const { bands, totalHeight } = buildCompressedBands(org.routine.weekly, colsToShow, minHour, maxHour);
 
