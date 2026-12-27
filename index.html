@@ -9,6 +9,7 @@
   <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>
   <link href="https://fonts.googleapis.com/css2?family=Plus+Jakarta+Sans:wght@500;600;700;800&display=swap" rel="stylesheet">
   <link rel="manifest" href="./manifest.json">
+  <link rel="icon" type="image/svg+xml" href="./icons/icon.svg">
   <link rel="icon" type="image/png" href="./icons/icon-192.png">
   <link rel="apple-touch-icon" href="./icons/icon-192.png">
   <link rel="stylesheet" href="./css/style.css">
@@ -62,12 +63,42 @@
     </header>
 
     <nav id="orgTabs" class="org-tabs" aria-label="Abas do Organizador">
-      <button class="org-tab active" data-tab="hoje"><span>☀️</span><small>Hoje</small></button>
-      <button class="org-tab" data-tab="tarefas"><span>✓</span><small>Tarefas</small></button>
-      <button class="org-tab" data-tab="calendario"><span>📅</span><small>Agenda</small></button>
-      <button class="org-tab" data-tab="habitos"><span>🎯</span><small>Hábitos</small></button>
-      <button class="org-tab" data-tab="rotina"><span>🗓️</span><small>Rotina</small></button>
-      <button class="org-tab" data-tab="pomodoro"><span>⏱️</span><small>Foco</small></button>
+      <button class="org-tab active" data-tab="hoje" aria-label="Hoje">
+        <span class="tab-ico">
+          <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M3 10.5 12 3l9 7.5"/><path d="M5.5 9.5V20a1 1 0 0 0 1 1h11a1 1 0 0 0 1-1V9.5"/><path d="M10 21v-5.5a2 2 0 0 1 4 0V21"/></svg>
+        </span>
+        <small>Hoje</small>
+      </button>
+      <button class="org-tab" data-tab="tarefas" aria-label="Tarefas">
+        <span class="tab-ico">
+          <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><rect x="3.5" y="3.5" width="17" height="17" rx="5"/><path d="m8.5 12.2 2.3 2.3 4.7-5"/></svg>
+        </span>
+        <small>Tarefas</small>
+      </button>
+      <button class="org-tab" data-tab="calendario" aria-label="Agenda">
+        <span class="tab-ico">
+          <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><rect x="3.5" y="4.5" width="17" height="16" rx="4"/><path d="M8 2.5v4M16 2.5v4M3.5 9.5h17"/></svg>
+        </span>
+        <small>Agenda</small>
+      </button>
+      <button class="org-tab" data-tab="habitos" aria-label="Hábitos">
+        <span class="tab-ico">
+          <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><circle cx="12" cy="12" r="8.5"/><circle cx="12" cy="12" r="4.5"/><circle cx="12" cy="12" r="1.2" fill="currentColor" stroke="none"/></svg>
+        </span>
+        <small>Hábitos</small>
+      </button>
+      <button class="org-tab" data-tab="rotina" aria-label="Rotina">
+        <span class="tab-ico">
+          <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><rect x="4" y="4" width="16" height="4.5" rx="2"/><rect x="4" y="10.5" width="11" height="4.5" rx="2"/><rect x="4" y="17" width="14" height="3.5" rx="1.75"/></svg>
+        </span>
+        <small>Rotina</small>
+      </button>
+      <button class="org-tab" data-tab="pomodoro" aria-label="Foco">
+        <span class="tab-ico">
+          <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><circle cx="12" cy="13.5" r="7.5"/><path d="M12 13.5V9.5M9.5 3h5M18 6.5l1.5-1.5"/></svg>
+        </span>
+        <small>Foco</small>
+      </button>
     </nav>
 
     <main id="moduleView" class="container"></main>
