@@ -1,7 +1,8 @@
 import {
   uid, todayIso, addDaysIso, isoToWeekday, formatIsoBr, nowHHMM,
-  timeToMin, LIST_COLORS, MONTH_NAMES, WEEKDAYS_SHORT,
-  nextRepeatIso, getBibleInfoForDate, toggleBibleDayInData, getDayRoutineBlocks
+  timeToMin, minToTime, LIST_COLORS, MONTH_NAMES, WEEKDAYS_SHORT,
+  nextRepeatIso, getBibleInfoForDate, toggleBibleDayInData,
+  getDayRoutineBlocks, getExpandedDayRoutineBlocks
 } from './org-data.js';
 import { normalizeLivrosData } from './livros.js';
 import { getEvolucaoStatusForDate, setWeightForDate } from './evolucao.js';
@@ -229,7 +230,7 @@ function openTaskModal(org, opts, onSave) {
 
 function openSlotPicker(org, task, iso, onSave) {
   modalOpen = true;
-  const blocks = getDayRoutineBlocks(org, iso);
+  const blocks = getExpandedDayRoutineBlocks(org, iso);
   const backdrop = document.createElement('div');
   backdrop.className = 'modal-backdrop';
   const box = document.createElement('div');
@@ -258,7 +259,11 @@ function openSlotPicker(org, task, iso, onSave) {
       btn.className = 'slot-pick-btn';
       const tm = document.createElement('span');
       tm.className = 'slot-tm';
-      tm.textContent = `${b.start}–${b.end}`;
+      tm.textContent = b._overnightPart === 'end'
+        ? `↳ 00:00–${b.end}`
+        : b._overnightPart === 'start'
+          ? `${b.start}–00:00 →`
+          : `${b.start}–${b.end}`;
       const nm = document.createElement('span');
       nm.textContent = b.title + (b.kind === 'focus' ? ' (Foco)' : '');
       btn.append(tm, nm);
@@ -267,8 +272,9 @@ function openSlotPicker(org, task, iso, onSave) {
         Object.keys(org.routine.slots[iso]).forEach((bid) => {
           org.routine.slots[iso][bid] = org.routine.slots[iso][bid].filter((id) => id !== task.id);
         });
-        if (!org.routine.slots[iso][b.id]) org.routine.slots[iso][b.id] = [];
-        org.routine.slots[iso][b.id].push(task.id);
+        const key = b._slotKey || b.id;
+        if (!org.routine.slots[iso][key]) org.routine.slots[iso][key] = [];
+        org.routine.slots[iso][key].push(task.id);
         close(); onSave();
       };
       list.appendChild(btn);
@@ -394,6 +400,7 @@ export function renderHoje(container, ctx) {
   const yWd = isoToWeekday(yesterday);
   const tWd = isoToWeekday(today);
   const nowTime = nowHHMM();
+  const nowMin = timeToMin(nowTime);
 
   const livrosData = normalizeLivrosData(livros);
   const readingBooks = livrosData.books.filter((b) => b.status === 'reading');
@@ -610,7 +617,9 @@ export function renderHoje(container, ctx) {
   quickBar.append(qInp, qBtn, adjBtn);
   container.appendChild(quickBar);
 
-  const blocks = getDayRoutineBlocks(org, today);
+  const ownBlocks = getDayRoutineBlocks(org, today);
+  const blocks = getExpandedDayRoutineBlocks(org, today);
+
   if (editTodayRoutine) {
     const ed = document.createElement('div');
     ed.className = 'bib-panel';
@@ -622,14 +631,14 @@ export function renderHoje(container, ctx) {
 
     const ensureOverride = () => {
       if (!Array.isArray(org.routine.overrides[today])) {
-        org.routine.overrides[today] = JSON.parse(JSON.stringify(blocks));
+        org.routine.overrides[today] = JSON.parse(JSON.stringify(ownBlocks));
       }
       return org.routine.overrides[today];
     };
 
     const listEl = document.createElement('div');
     listEl.className = 'edit-form';
-    blocks.forEach((b, idx) => {
+    ownBlocks.forEach((b, idx) => {
       const r = document.createElement('div');
       r.className = 'routine-ed-row';
       const tIn = document.createElement('input');
@@ -686,9 +695,14 @@ export function renderHoje(container, ctx) {
   const todayTasks = org.tasks.filter((t) => t.dueDate === today);
   const slottedIds = new Set();
   const todaySlots = org.routine.slots?.[today] || {};
-  blocks.forEach((b) => (todaySlots[b.id] || []).forEach((tid) => slottedIds.add(tid)));
+  blocks.forEach((b) => {
+    const key = b._slotKey || b.id;
+    (todaySlots[key] || []).forEach((tid) => slottedIds.add(tid));
+  });
 
-  const allocatedHabitIds = new Set(blocks.map((b) => b.habitId).filter(Boolean));
+  const allocatedHabitIds = new Set(
+    blocks.filter((b) => b._overnightPart !== 'end').map((b) => b.habitId).filter(Boolean)
+  );
 
   const timedTasks = todayTasks.filter((t) => t.dueTime && !slottedIds.has(t.id));
   const unslottedTasks = todayTasks.filter((t) => !t.dueTime && !slottedIds.has(t.id));
@@ -704,8 +718,8 @@ export function renderHoje(container, ctx) {
   const showBookToday = readingBooks.length > 0 || org.bookConfig.logs?.[today] === true;
   const weightPeriod = org.evoConfig.weightPeriod || 'manha';
 
-  const getPeriodOfHour = (hhmm) => {
-    const m = timeToMin(hhmm);
+  const getPeriodOfMin = (m) => {
+    if (m < 300) return 'madrugada';
     if (m < 720) return 'manha';
     if (m < 1080) return 'tarde';
     return 'noite';
@@ -904,15 +918,16 @@ export function renderHoje(container, ctx) {
   timelineSec.appendChild(tlTitle);
 
   const periods = [
-    { key: 'manha', label: '🌅 Manhã', endTime: '12:00' },
-    { key: 'tarde', label: '☀️ Tarde', endTime: '18:00' },
-    { key: 'noite', label: '🌙 Noite', endTime: '24:00' }
+    { key: 'madrugada', label: '🌙 Madrugada', endMin: 300 },
+    { key: 'manha', label: '🌅 Manhã', endMin: 720 },
+    { key: 'tarde', label: '☀️ Tarde', endMin: 1080 },
+    { key: 'noite', label: '🌙 Noite', endMin: 1440 }
   ];
 
   let anyTimelineContent = false;
   periods.forEach((per) => {
-    const pBlocks = blocks.filter((b) => getPeriodOfHour(b.start) === per.key);
-    const pTimedTasks = timedTasks.filter((t) => getPeriodOfHour(t.dueTime) === per.key);
+    const pBlocks = blocks.filter((b) => getPeriodOfMin(b._renderStartMin) === per.key);
+    const pTimedTasks = timedTasks.filter((t) => getPeriodOfMin(timeToMin(t.dueTime)) === per.key);
     const pHabits = todayHabits.filter((h) => !allocatedHabitIds.has(h.id) && (h.period || 'qualquer') === per.key);
     const hasBible = bibleToday && biblePeriod === per.key && !allocatedHabitIds.has('__biblia__');
     const hasBook = showBookToday && bookPeriod === per.key && !allocatedHabitIds.has('__livros__');
@@ -928,14 +943,15 @@ export function renderHoje(container, ctx) {
       (!hasBook || !!org.bookConfig.logs?.[today]) &&
       (!hasWeight || !!evoToday.todayWeight) &&
       pBlocks.every((b) => {
-        const tids = todaySlots[b.id] || [];
+        const key = b._slotKey || b.id;
+        const tids = todaySlots[key] || [];
         const tasksOk = tids.every((id) => org.tasks.find((t) => t.id === id)?.done);
-        const hState = getBlockHabitState(b.habitId);
+        const hState = b._overnightPart === 'end' ? null : getBlockHabitState(b.habitId);
         const habOk = !hState || hState.done;
         return tasksOk && habOk;
       });
 
-    const isPastPeriod = nowTime >= per.endTime && allDoneInPeriod;
+    const isPastPeriod = nowMin >= per.endMin && allDoneInPeriod;
 
     const pWrap = document.createElement('div');
     pWrap.className = 'period-group' + (isPastPeriod ? ' past-period' : '');
@@ -954,15 +970,15 @@ export function renderHoje(container, ctx) {
     }
 
     const entries = [
-      ...pBlocks.map((b) => ({ type: 'block', start: b.start, data: b })),
-      ...pTimedTasks.map((t) => ({ type: 'task', start: t.dueTime, data: t }))
-    ].sort((a, b) => timeToMin(a.start) - timeToMin(b.start));
+      ...pBlocks.map((b) => ({ type: 'block', startMin: b._renderStartMin, data: b })),
+      ...pTimedTasks.map((t) => ({ type: 'task', startMin: timeToMin(t.dueTime), data: t }))
+    ].sort((a, b) => a.startMin - b.startMin);
 
-    let lastBlockEnd = null;
+    let lastBlockEndMin = null;
     entries.forEach((entry) => {
       if (entry.type === 'task') {
         const t = entry.data;
-        const isTPast = t.dueTime < nowTime && t.done;
+        const isTPast = timeToMin(t.dueTime) < nowMin && t.done;
         const rowWrap = document.createElement('div');
         rowWrap.className = 'tl-row' + (isTPast ? ' past' : '');
         const tmCol = document.createElement('div');
@@ -983,35 +999,36 @@ export function renderHoje(container, ctx) {
       }
 
       const b = entry.data;
-      if (lastBlockEnd) {
-        const gap = timeToMin(b.start) - timeToMin(lastBlockEnd);
-        if (gap >= 30 && b.end > nowTime) {
+      if (lastBlockEndMin !== null) {
+        const gap = b._renderStartMin - lastBlockEndMin;
+        if (gap >= 30 && b._renderEndMin > nowMin) {
           const freeRow = document.createElement('div');
           freeRow.className = 'tl-row';
           const tmCol = document.createElement('div');
           tmCol.className = 'tl-row-time';
-          tmCol.textContent = lastBlockEnd;
+          tmCol.textContent = minToTime(lastBlockEndMin);
           const free = document.createElement('div');
           free.className = 'free-slot';
-          free.textContent = `+ Horário livre até ${b.start} (${Math.floor(gap / 60)}h${gap % 60 ? gap % 60 + 'm' : ''})`;
+          free.textContent = `+ Horário livre até ${b._displayStart} (${Math.floor(gap / 60)}h${gap % 60 ? gap % 60 + 'm' : ''})`;
           freeRow.append(tmCol, free);
           pWrap.appendChild(freeRow);
         }
       }
-      lastBlockEnd = b.end;
+      lastBlockEndMin = Math.max(lastBlockEndMin ?? 0, b._renderEndMin);
 
-      const slotTaskIds = todaySlots[b.id] || [];
+      const slotKey = b._slotKey || b.id;
+      const slotTaskIds = todaySlots[slotKey] || [];
       const slotTasks = slotTaskIds.map((id) => org.tasks.find((t) => t.id === id)).filter(Boolean);
-      const hState = getBlockHabitState(b.habitId);
-      const isNow = nowTime >= b.start && nowTime < b.end;
-      const isPast = b.end <= nowTime && slotTasks.every((t) => t.done) && (!hState || hState.done);
+      const hState = b._overnightPart === 'end' ? null : getBlockHabitState(b.habitId);
+      const isNow = nowMin >= b._renderStartMin && nowMin < b._renderEndMin;
+      const isPast = b._renderEndMin <= nowMin && slotTasks.every((t) => t.done) && (!hState || hState.done);
 
       const tlRow = document.createElement('div');
       tlRow.className = 'tl-row' + (isPast ? ' past' : '');
 
       const tmCol = document.createElement('div');
       tmCol.className = 'tl-row-time';
-      tmCol.textContent = b.start;
+      tmCol.textContent = b._displayStart;
 
       const bCard = document.createElement('div');
       bCard.className = 'tl-block' + (isNow ? ' now' : '') + (isPast ? ' past' : '') + (hState?.done ? ' hab-done' : '');
@@ -1034,7 +1051,11 @@ export function renderHoje(container, ctx) {
       nm.textContent = b.title;
       const tm = document.createElement('span');
       tm.className = 'tl-time';
-      tm.textContent = `${b.start}–${b.end}`;
+      tm.textContent = b._overnightPart === 'start'
+        ? `${b.start}–00:00 → ${b.end}`
+        : b._overnightPart === 'end'
+          ? `↳ 00:00–${b.end}`
+          : `${b.start}–${b.end}`;
       bTop.append(nm, tm);
       if (isNow) {
         const nowBadge = document.createElement('span');
@@ -1060,7 +1081,7 @@ export function renderHoje(container, ctx) {
           listEl.appendChild(makeTaskRow(org, t, {
             onSave: saveOrg,
             onStartPomodoro: startPomodoro,
-            slotBlockId: b.id,
+            slotBlockId: slotKey,
             iso: today
           }, ctx));
         });
