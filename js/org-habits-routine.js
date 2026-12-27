@@ -1,7 +1,8 @@
 import {
   uid, todayIso, addDaysIso, isoToWeekday, formatIsoBr,
   timeToMin, minToTime, WEEKDAYS_SHORT, WEEKDAYS_FULL, MONTH_NAMES, LIST_COLORS,
-  getBibleInfoForDate, toggleBibleDayInData
+  getBibleInfoForDate, toggleBibleDayInData,
+  expandWeeklyBlocksForDay, isOvernightBlock, isEndAtMidnight
 } from './org-data.js';
 import { normalizeLivrosData } from './livros.js';
 import { normalizeEvolucaoData, setWeightForDate } from './evolucao.js';
@@ -552,7 +553,6 @@ function openDayTemplatesModal(org, onSave) {
   const h = document.createElement('h2');
   h.textContent = '📋 Moldes de Dia (ex.: Dia de Prova)';
 
-  // Criar novo molde a partir de um dia da semana atual
   const mkWrap = document.createElement('div');
   mkWrap.className = 'bib-panel';
   mkWrap.style.marginBottom = '4px';
@@ -586,7 +586,6 @@ function openDayTemplatesModal(org, onSave) {
   mkWrap.append(rNew, btnCreate);
   box.append(h, mkWrap);
 
-  // Lista de moldes salvos
   const templates = org.routine.dayTemplates || [];
   if (!templates.length) {
     const p = document.createElement('div'); p.className = 'sub';
@@ -598,7 +597,6 @@ function openDayTemplatesModal(org, onSave) {
       card.className = 'tpl-row';
       card.innerHTML = `<div><strong>${tpl.name}</strong><div class="sub">${tpl.blocks.length} blocos</div></div>`;
 
-      // Escolher dias da semana para aplicar
       const applyWrap = document.createElement('div');
       applyWrap.style.cssText = 'display:grid; gap:6px; margin-top:6px;';
       const wdSel = new Set([routineSelectedDay]);
@@ -671,7 +669,8 @@ function openRoutineBlockModal(org, dayIdx, existing, defaultStart, prefillHabit
   habitsEditing = true;
   const isNew = !existing;
   const startDef = defaultStart || '08:00';
-  const endDef = minToTime(Math.min(23 * 60 + 59, timeToMin(startDef) + 60));
+  const startMinDef = timeToMin(startDef);
+  const endDef = startMinDef + 60 >= 1440 ? minToTime((startMinDef + 60) % 1440) : minToTime(startMinDef + 60);
 
   const blk = existing ? JSON.parse(JSON.stringify(existing)) : {
     id: uid('rb'),
@@ -715,6 +714,25 @@ function openRoutineBlockModal(org, dayIdx, existing, defaultStart, prefillHabit
   const inE = document.createElement('input'); inE.type = 'time'; inE.className = 'inp'; inE.value = blk.end;
   rowT.append(inS, inE);
 
+  const overnightHint = document.createElement('div');
+  overnightHint.className = 'sub';
+  overnightHint.style.cssText = 'font-size:12px; display:none;';
+  const updateOvernightHint = () => {
+    const tmp = { start: inS.value, end: inE.value };
+    if (isOvernightBlock(tmp)) {
+      overnightHint.style.display = 'block';
+      overnightHint.textContent = `🌙 Cruza a meia-noite: aparece até 00:00 e continua de 00:00 às ${inE.value} no dia seguinte.`;
+    } else if (isEndAtMidnight(tmp)) {
+      overnightHint.style.display = 'block';
+      overnightHint.textContent = '🌙 Termina exatamente à meia-noite (00:00).';
+    } else {
+      overnightHint.style.display = 'none';
+    }
+  };
+  inS.oninput = updateOvernightHint;
+  inE.oninput = updateOvernightHint;
+  updateOvernightHint();
+
   const selKind = document.createElement('select');
   selKind.className = 'inp';
   [['fixed', 'Compromisso fixo (Dormir, Aula, Treino)'], ['focus', 'Bloco de Estudo / Foco (para encaixar tarefas)']].forEach(([v, l]) => {
@@ -724,7 +742,6 @@ function openRoutineBlockModal(org, dayIdx, existing, defaultStart, prefillHabit
     selKind.appendChild(o);
   });
 
-  // Vincular a um Hábito (opcional)
   const selHabit = document.createElement('select');
   selHabit.className = 'inp';
   const oh0 = document.createElement('option');
@@ -748,7 +765,7 @@ function openRoutineBlockModal(org, dayIdx, existing, defaultStart, prefillHabit
   wdHead.style.margin = '2px 0';
   const wdLbl = document.createElement('span');
   wdLbl.className = 'sub';
-  wdLbl.textContent = 'Dias da semana:';
+  wdLbl.textContent = 'Dias da semana (dia de início):';
   const wdQuick = document.createElement('div');
   wdQuick.style.cssText = 'display:flex; gap:4px;';
 
@@ -800,7 +817,7 @@ function openRoutineBlockModal(org, dayIdx, existing, defaultStart, prefillHabit
   if (!isNew) {
     const del = document.createElement('button');
     del.type = 'button'; del.className = 'btn danger';
-    del.textContent = initialDays.size > 1 ? 'Excluir só hoje' : 'Excluir';
+    del.textContent = initialDays.size > 1 ? 'Excluir só este dia' : 'Excluir';
     del.onclick = () => {
       const arr = org.routine.weekly[String(dayIdx)] || [];
       org.routine.weekly[String(dayIdx)] = arr.filter((x) => x.id !== blk.id);
@@ -830,8 +847,8 @@ function openRoutineBlockModal(org, dayIdx, existing, defaultStart, prefillHabit
   save.type = 'button'; save.className = 'btn primary'; save.textContent = 'Salvar';
   save.onclick = () => {
     if (!inTitle.value.trim()) { inTitle.focus(); return; }
-    if (timeToMin(inE.value) <= timeToMin(inS.value)) {
-      alert('O horário final precisa ser maior que o inicial.');
+    if (!inS.value || !inE.value || timeToMin(inE.value) === timeToMin(inS.value)) {
+      alert('O horário final precisa ser diferente do inicial.');
       return;
     }
     const seriesId = blk.seriesId || uid('ser');
@@ -866,26 +883,31 @@ function openRoutineBlockModal(org, dayIdx, existing, defaultStart, prefillHabit
     close(); onSave();
   };
   foot.append(cancel, save);
-  box.append(h, inTitle, rowT, selKind, selHabit, wdHead, wdRow, colorRow, foot);
+  box.append(h, inTitle, rowT, overnightHint, selKind, selHabit, wdHead, wdRow, colorRow, foot);
   backdrop.appendChild(box);
   document.body.appendChild(backdrop);
   inTitle.focus();
 }
 
 function buildCompressedBands(weekly, colsToShow, minHour, maxHour) {
+  const expandedByDay = new Map();
+  colsToShow.forEach((dIdx) => {
+    expandedByDay.set(dIdx, expandWeeklyBlocksForDay(weekly, dIdx));
+  });
+
   const sigAtHour = (h) => {
     return colsToShow.map((dIdx) => {
-      const blocks = weekly[String(dIdx)] || [];
+      const blocks = expandedByDay.get(dIdx) || [];
       const hStart = h * 60;
       const hEnd = (h + 1) * 60;
       const hasBoundaryInside = blocks.some((b) => {
-        const s = timeToMin(b.start), e = timeToMin(b.end);
+        const s = b._renderStartMin, e = b._renderEndMin;
         return (s > hStart && s < hEnd) || (e > hStart && e < hEnd);
       });
       if (hasBoundaryInside) return `SPLIT:${h}`;
       const active = blocks
-        .filter((b) => timeToMin(b.start) <= hStart && timeToMin(b.end) >= hEnd)
-        .map((b) => `${b.title}|${b.start}|${b.end}`)
+        .filter((b) => b._renderStartMin <= hStart && b._renderEndMin >= hEnd)
+        .map((b) => `${b.title}|${b._renderStartMin}|${b._renderEndMin}`)
         .sort()
         .join(',');
       return active || 'FREE';
@@ -920,7 +942,7 @@ function buildCompressedBands(weekly, colsToShow, minHour, maxHour) {
 
   let accY = 0;
   bands.forEach((b) => { b.topY = accY; accY += b.pxHeight; });
-  return { bands, totalHeight: accY };
+  return { bands, totalHeight: accY, expandedByDay };
 }
 
 function mapMinToY(min, bands) {
@@ -964,7 +986,6 @@ export function renderRotina(container, ctx) {
   top.appendChild(btns);
   container.appendChild(top);
 
-  // Barra de Perfis de Rotina (Férias / Semestre UEM / Padrão)
   const profBar = document.createElement('div');
   profBar.className = 'routine-profile-bar';
   const selProf = document.createElement('select');
@@ -1032,7 +1053,6 @@ export function renderRotina(container, ctx) {
   }
   container.appendChild(profBar);
 
-  // Caixinha de Hábitos para Alocar na Rotina
   const allocatedIds = new Set(
     Object.values(org.routine.weekly).flat().map((b) => b.habitId).filter(Boolean)
   );
@@ -1068,14 +1088,18 @@ export function renderRotina(container, ctx) {
   }
 
   let minHour = 6, maxHour = 23;
-  Object.values(org.routine.weekly).flat().forEach((b) => {
-    minHour = Math.min(minHour, Math.floor(timeToMin(b.start) / 60));
-    maxHour = Math.max(maxHour, Math.ceil(timeToMin(b.end) / 60));
-  });
+  for (let d = 0; d < 7; d++) {
+    expandWeeklyBlocksForDay(org.routine.weekly, d).forEach((b) => {
+      minHour = Math.min(minHour, Math.floor(b._renderStartMin / 60));
+      maxHour = Math.max(maxHour, Math.ceil(b._renderEndMin / 60));
+    });
+  }
+  minHour = Math.max(0, minHour);
+  maxHour = Math.min(24, maxHour);
 
   const isDesktop = window.matchMedia('(min-width: 740px)').matches;
   const colsToShow = (isDesktop || routineMobileWeek) ? [0, 1, 2, 3, 4, 5, 6] : [routineSelectedDay];
-  const { bands, totalHeight } = buildCompressedBands(org.routine.weekly, colsToShow, minHour, maxHour);
+  const { bands, totalHeight, expandedByDay } = buildCompressedBands(org.routine.weekly, colsToShow, minHour, maxHour);
 
   const scroller = document.createElement('div');
   scroller.className = 'routine-scroll';
@@ -1096,8 +1120,9 @@ export function renderRotina(container, ctx) {
     const mark = document.createElement('div');
     mark.className = 'time-mark' + (b.compressed ? ' compressed' : '');
     mark.style.top = `${b.topY}px`;
+    const endTxt = b.endMin === 1440 ? '00:00' : minToTime(b.endMin);
     mark.textContent = b.compressed
-      ? `${minToTime(b.startMin)}–${minToTime(b.endMin)}`
+      ? `${minToTime(b.startMin)}–${endTxt}`
       : minToTime(b.startMin);
     thBody.appendChild(mark);
   });
@@ -1125,15 +1150,20 @@ export function renderRotina(container, ctx) {
       body.appendChild(line);
     });
 
-    const blocks = org.routine.weekly[String(dIdx)] || [];
+    const blocks = expandedByDay.get(dIdx) || [];
     blocks.forEach((b) => {
-      const sMin = timeToMin(b.start);
-      const eMin = timeToMin(b.end);
+      const sMin = b._renderStartMin;
+      const eMin = b._renderEndMin;
       const topPx = mapMinToY(sMin, bands);
       const botPx = mapMinToY(eMin, bands);
       const hPx = Math.max(24, botPx - topPx);
       const isCompact = hPx < 42 || (eMin - sMin) <= 40;
       const prefix = b.habitId === '__biblia__' ? '📖 ' : b.habitId === '__livros__' ? '📚 ' : b.habitId ? '🎯 ' : '';
+      const timeLabel = b._overnightPart === 'start'
+        ? `${b.start}–00:00 →`
+        : b._overnightPart === 'end'
+          ? `↳ 00:00–${b.end}`
+          : `${b.start}–${b.end}`;
 
       const el = document.createElement('button');
       el.className = 'r-block' + (isCompact ? ' compact' : '');
@@ -1141,20 +1171,28 @@ export function renderRotina(container, ctx) {
       el.style.height = `${hPx}px`;
       el.style.background = (b.color || '#8a5a3f') + '26';
       el.style.borderLeft = `3px solid ${b.color || '#8a5a3f'}`;
+      if (b._overnightPart === 'end') {
+        el.style.borderTop = `1px dashed ${(b.color || '#8a5a3f')}99`;
+      } else if (b._overnightPart === 'start') {
+        el.style.borderBottom = `1px dashed ${(b.color || '#8a5a3f')}99`;
+      }
 
       if (isCompact) {
-        el.textContent = `${b.start}–${b.end} · ${prefix}${b.title}`;
+        el.textContent = `${timeLabel} · ${prefix}${b.title}`;
       } else {
         const t1 = document.createElement('div');
         t1.className = 'r-block-title';
         t1.textContent = prefix + b.title;
         const t2 = document.createElement('div');
         t2.className = 'r-block-time';
-        t2.textContent = `${b.start}–${b.end}`;
+        t2.textContent = b._overnightPart === 'start' ? `${b.start}–00:00 (até ${b.end})` : timeLabel;
         el.append(t1, t2);
       }
 
-      el.onclick = (e) => { e.stopPropagation(); openRoutineBlockModal(org, dIdx, b, null, null, saveOrg); };
+      el.onclick = (e) => {
+        e.stopPropagation();
+        openRoutineBlockModal(org, b._sourceDayIdx, b._sourceBlock, null, null, saveOrg);
+      };
       body.appendChild(el);
     });
 
