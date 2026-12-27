@@ -49,6 +49,61 @@ export function minToTime(min) {
   return `${String(h).padStart(2, '0')}:${String(m).padStart(2, '0')}`;
 }
 
+export function isOvernightBlock(b) {
+  if (!b?.start || !b?.end) return false;
+  const s = timeToMin(b.start);
+  const e = timeToMin(b.end);
+  return e > 0 && e < s;
+}
+
+export function isEndAtMidnight(b) {
+  if (!b?.start || !b?.end) return false;
+  return b.end === '00:00' && timeToMin(b.start) > 0;
+}
+
+function toSameDaySegment(b, sourceDayIdx) {
+  const sMin = timeToMin(b.start);
+  const overnight = isOvernightBlock(b);
+  const atMidnight = isEndAtMidnight(b);
+  const eMin = (overnight || atMidnight) ? 1440 : timeToMin(b.end);
+  return {
+    ...b,
+    _renderStartMin: sMin,
+    _renderEndMin: eMin,
+    _displayStart: b.start,
+    _displayEnd: overnight ? '00:00' : b.end,
+    _fullTime: `${b.start}–${b.end}`,
+    _overnightPart: overnight ? 'start' : null,
+    _sourceDayIdx: sourceDayIdx,
+    _sourceBlock: b,
+    _slotKey: b.id
+  };
+}
+
+function toContinuationSegment(b, sourceDayIdx) {
+  return {
+    ...b,
+    _renderStartMin: 0,
+    _renderEndMin: timeToMin(b.end),
+    _displayStart: '00:00',
+    _displayEnd: b.end,
+    _fullTime: `${b.start}–${b.end}`,
+    _overnightPart: 'end',
+    _sourceDayIdx: sourceDayIdx,
+    _sourceBlock: b,
+    _slotKey: `${b.id}__cont`
+  };
+}
+
+export function expandWeeklyBlocksForDay(weekly, dayIdx) {
+  const prevDayIdx = (dayIdx + 6) % 7;
+  const own = (weekly?.[String(dayIdx)] || []).map((b) => toSameDaySegment(b, dayIdx));
+  const cont = (weekly?.[String(prevDayIdx)] || [])
+    .filter((b) => isOvernightBlock(b))
+    .map((b) => toContinuationSegment(b, prevDayIdx));
+  return [...cont, ...own].sort((a, b) => a._renderStartMin - b._renderStartMin);
+}
+
 function emptyWeek() {
   return { '0': [], '1': [], '2': [], '3': [], '4': [], '5': [], '6': [] };
 }
@@ -200,4 +255,17 @@ export function getDayRoutineBlocks(org, iso) {
   const ov = org.routine.overrides?.[iso];
   const list = Array.isArray(ov) ? ov : (org.routine.weekly?.[String(isoToWeekday(iso))] || []);
   return [...list].sort((a, b) => timeToMin(a.start) - timeToMin(b.start));
+}
+
+export function getExpandedDayRoutineBlocks(org, iso) {
+  const wd = isoToWeekday(iso);
+  const prevIso = addDaysIso(iso, -1);
+  const prevWd = isoToWeekday(prevIso);
+
+  const own = getDayRoutineBlocks(org, iso).map((b) => toSameDaySegment(b, wd));
+  const cont = getDayRoutineBlocks(org, prevIso)
+    .filter((b) => isOvernightBlock(b))
+    .map((b) => toContinuationSegment(b, prevWd));
+
+  return [...cont, ...own].sort((a, b) => a._renderStartMin - b._renderStartMin);
 }
