@@ -1,25 +1,25 @@
+import { ico, icoEl } from './icons.js';
+
 const DEFAULT_THEMES = [
   'Teologia', 'Filosofia', 'Política', 'História',
   'Clássicos', 'Ficção / Narrativa', 'Outros'
 ];
 
-const DEFAULT_SHELVES = ['Prateleira 1', 'Prateleira 2', 'Prateleira 3'];
-
 const SPINE_PALETTE = [
-  { hex: '#141416', name: 'Preto', group: 'Escuros' },
-  { hex: '#282524', name: 'Carvão', group: 'Escuros' },
-  { hex: '#3d2c24', name: 'Café', group: 'Escuros' },
-  { hex: '#7c2424', name: 'Vinho', group: 'Quentes' },
-  { hex: '#b53a2d', name: 'Vermelho', group: 'Quentes' },
-  { hex: '#c06a32', name: 'Terracota', group: 'Quentes' },
-  { hex: '#c89b3c', name: 'Ocre', group: 'Quentes' },
-  { hex: '#244736', name: 'Musgo', group: 'Frios' },
-  { hex: '#1e3a56', name: 'Marinho', group: 'Frios' },
-  { hex: '#375e75', name: 'Petróleo', group: 'Frios' },
-  { hex: '#5a3d6b', name: 'Roxo', group: 'Frios' },
-  { hex: '#8b735b', name: 'Mocha', group: 'Neutros' },
-  { hex: '#d8ccb8', name: 'Creme', group: 'Claros' },
-  { hex: '#efeae0', name: 'Branco', group: 'Claros' }
+  { hex: '#141416', name: 'Preto' },
+  { hex: '#282524', name: 'Carvão' },
+  { hex: '#3d2c24', name: 'Café' },
+  { hex: '#7c2424', name: 'Vinho' },
+  { hex: '#b53a2d', name: 'Vermelho' },
+  { hex: '#c06a32', name: 'Terracota' },
+  { hex: '#c89b3c', name: 'Ocre' },
+  { hex: '#244736', name: 'Musgo' },
+  { hex: '#1e3a56', name: 'Marinho' },
+  { hex: '#375e75', name: 'Petróleo' },
+  { hex: '#5a3d6b', name: 'Roxo' },
+  { hex: '#8b735b', name: 'Mocha' },
+  { hex: '#d8ccb8', name: 'Creme' },
+  { hex: '#efeae0', name: 'Branco' }
 ];
 
 const OLD_SEED = [
@@ -47,9 +47,13 @@ const OLD_SEED = [
   { tipo: 'Ficção', eixo: 'Política & Social', titulo: 'Ilíada', autor: 'Homero', b: false, r: false }
 ];
 
+const SHELVES_PER_BOOKCASE = 3;
+const spinePhotoCache = new Map();
+
 let activeTab = 'reading'; // 'reading' | 'roadmap' | 'library' | 'wishlist' | 'stats'
 let libViewMode = 'shelf'; // 'shelf' | 'list'
-let shelfGroupBy = 'custom'; // 'custom' | 'theme' | 'color'
+let shelfGroupBy = 'custom'; // 'custom' | 'color' | 'theme'
+let activeBookcaseIdx = 0;
 let libStatusFilter = 'all';
 let libThemeFilter = 'all';
 let libYearFilter = 'all';
@@ -59,7 +63,7 @@ let wishThemeFilter = 'all';
 let editingModal = false;
 let suggestNextBookId = null;
 
-function uid() { return 'bk-' + Math.random().toString(36).slice(2, 10); }
+function uid(prefix = 'bk') { return `${prefix}-` + Math.random().toString(36).slice(2, 10); }
 
 function todayIso() {
   const d = new Date();
@@ -75,14 +79,54 @@ function hashStr(str) {
   return Math.abs(h);
 }
 
+function hexToRgb(hex) {
+  if (!hex || !hex.startsWith('#') || hex.length !== 7) return { r: 30, g: 26, b: 24 };
+  return {
+    r: parseInt(hex.slice(1, 3), 16),
+    g: parseInt(hex.slice(3, 5), 16),
+    b: parseInt(hex.slice(5, 7), 16)
+  };
+}
+
 function isLightHex(hex) {
-  if (!hex || !hex.startsWith('#')) return false;
-  const clean = hex.slice(1);
-  if (clean.length !== 6) return false;
-  const r = parseInt(clean.slice(0, 2), 16);
-  const g = parseInt(clean.slice(2, 4), 16);
-  const b = parseInt(clean.slice(4, 6), 16);
+  const { r, g, b } = hexToRgb(hex);
   return (0.299 * r + 0.587 * g + 0.114 * b) > 155;
+}
+
+function hexToHsl(hex) {
+  const { r: r255, g: g255, b: b255 } = hexToRgb(hex);
+  const r = r255 / 255, g = g255 / 255, b = b255 / 255;
+  const max = Math.max(r, g, b), min = Math.min(r, g, b);
+  let h = 0, s = 0;
+  const l = (max + min) / 2;
+  if (max !== min) {
+    const d = max - min;
+    s = l > 0.5 ? d / (2 - max - min) : d / (max + min);
+    if (max === r) h = ((g - b) / d + (g < b ? 6 : 0)) / 6;
+    else if (max === g) h = ((b - r) / d + 2) / 6;
+    else h = ((r - g) / d + 4) / 6;
+  }
+  return { h: h * 360, s, l };
+}
+
+function colorGradientKey(hex) {
+  const { h, s, l } = hexToHsl(hex);
+  // Escuros/pretos -> Cores em arco-íris (vermelho->ocre->verde->azul->roxo) -> Neutros/creme/branco
+  if (l < 0.17) return [0, l, h];
+  if (s < 0.15 && l > 0.65) return [2, l, h];
+  if (s < 0.14) return [0, 0.2 + l * 0.5, h];
+  // Desloca matiz para começar no vinho/vermelho (0) e fluir suavemente até roxo (~300)
+  const hAdj = (h + 15) % 360;
+  return [1, hAdj, 1 - l];
+}
+
+function compareByColorGradient(a, b) {
+  const ka = colorGradientKey(getBookSpineColor(a));
+  const kb = colorGradientKey(getBookSpineColor(b));
+  for (let i = 0; i < 3; i++) {
+    if (ka[i] !== kb[i]) return ka[i] - kb[i];
+  }
+  return a.title.localeCompare(b.title, 'pt-BR');
 }
 
 function getBookSpineColor(book) {
@@ -91,19 +135,13 @@ function getBookSpineColor(book) {
   return SPINE_PALETTE[idx].hex;
 }
 
-function getSpineColorGroup(hex) {
-  const found = SPINE_PALETTE.find((p) => p.hex.toLowerCase() === (hex || '').toLowerCase());
-  if (found) return found.group;
-  return isLightHex(hex) ? 'Claros' : 'Escuros';
-}
-
 function getSpineDimensions(book) {
   const h = hashStr(book.id || book.title || 'book');
   const pages = Number(book.totalPages) || 0;
   const width = pages > 0
-    ? Math.max(26, Math.min(54, Math.round(22 + pages / 18)))
-    : 30 + (h % 11);
-  const height = 152 + (h % 34);
+    ? Math.max(26, Math.min(50, Math.round(22 + pages / 18)))
+    : 30 + (h % 10);
+  const height = 148 + (h % 34);
   return { width, height };
 }
 
@@ -132,7 +170,7 @@ function convertOldBooks(list) {
     lastReadDate: '',
     coverUrl: '',
     spineColor: '',
-    shelf: DEFAULT_SHELVES[0],
+    spinePhotoId: '',
     shelfOrder: i,
     description: ''
   }));
@@ -142,7 +180,6 @@ export function getInitialLivrosData() {
   return {
     version: 2,
     themes: [...DEFAULT_THEMES],
-    shelves: [...DEFAULT_SHELVES],
     shelfTheme: 'amoled',
     goalYear: 0,
     pageLogs: {},
@@ -154,11 +191,9 @@ export function getInitialLivrosData() {
 export function normalizeLivrosData(raw) {
   if (raw && raw.version === 2 && Array.isArray(raw.books)) {
     const validIds = new Set(raw.books.map((b) => b.id));
-    const shelves = Array.isArray(raw.shelves) && raw.shelves.length ? raw.shelves : [...DEFAULT_SHELVES];
     return {
       version: 2,
       themes: Array.isArray(raw.themes) && raw.themes.length ? raw.themes : [...DEFAULT_THEMES],
-      shelves,
       shelfTheme: raw.shelfTheme || 'amoled',
       goalYear: Number(raw.goalYear) || 0,
       pageLogs: raw.pageLogs || {},
@@ -171,7 +206,6 @@ export function normalizeLivrosData(raw) {
     return {
       version: 2,
       themes: [...DEFAULT_THEMES],
-      shelves: [...DEFAULT_SHELVES],
       shelfTheme: 'amoled',
       goalYear: 0,
       pageLogs: {},
@@ -234,8 +268,209 @@ async function searchBooksOnline(query) {
     } catch (_) {}
   }
 
-  // Prioriza itens com capa
   return results.sort((a, b) => (b.coverUrl ? 1 : 0) - (a.coverUrl ? 1 : 0)).slice(0, 8);
+}
+
+// ============ RECORTADOR VERTICAL PARA FOTO DA LOMBADA ============
+function openSpineCropModal(file, onConfirm) {
+  editingModal = true;
+  const reader = new FileReader();
+  reader.onload = () => {
+    const img = new Image();
+    img.onload = () => {
+      const backdrop = document.createElement('div');
+      backdrop.className = 'modal-backdrop';
+      const box = document.createElement('div');
+      box.className = 'modal-box spine-crop-modal';
+      const close = () => { editingModal = false; backdrop.remove(); };
+      backdrop.onclick = (e) => { if (e.target === backdrop) close(); };
+
+      const h = document.createElement('h2');
+      h.textContent = 'Ajustar foto da lombada';
+      const sub = document.createElement('div');
+      sub.className = 'sub';
+      sub.textContent = 'Arraste a imagem e ajuste o zoom para enquadrar apenas a lombada na moldura.';
+
+      const stage = document.createElement('div');
+      stage.className = 'crop-stage';
+      const canvas = document.createElement('canvas');
+      canvas.width = 160;
+      canvas.height = 360;
+      canvas.className = 'crop-canvas';
+      stage.appendChild(canvas);
+
+      const frameW = 74;
+      const frameH = 310;
+      const frameX = (canvas.width - frameW) / 2;
+      const frameY = (canvas.height - frameH) / 2;
+
+      let zoom = 1;
+      let rot = 0; // 0 | 90 | 180 | 270
+      let panX = 0;
+      let panY = 0;
+
+      const draw = () => {
+        const ctx = canvas.getContext('2d');
+        ctx.clearRect(0, 0, canvas.width, canvas.height);
+        ctx.fillStyle = '#070708';
+        ctx.fillRect(0, 0, canvas.width, canvas.height);
+
+        const isRot90 = rot === 90 || rot === 270;
+        const iw = isRot90 ? img.height : img.width;
+        const ih = isRot90 ? img.width : img.height;
+        const baseScale = Math.max(frameW / iw, frameH / ih);
+        const s = baseScale * zoom;
+
+        ctx.save();
+        ctx.translate(canvas.width / 2 + panX, canvas.height / 2 + panY);
+        ctx.rotate((rot * Math.PI) / 180);
+        ctx.scale(s, s);
+        ctx.drawImage(img, -img.width / 2, -img.height / 2);
+        ctx.restore();
+
+        // Máscara fora da lombada
+        ctx.fillStyle = 'rgba(7, 7, 8, 0.72)';
+        ctx.fillRect(0, 0, canvas.width, frameY);
+        ctx.fillRect(0, frameY + frameH, canvas.width, canvas.height - (frameY + frameH));
+        ctx.fillRect(0, frameY, frameX, frameH);
+        ctx.fillRect(frameX + frameW, frameY, canvas.width - (frameX + frameW), frameH);
+
+        ctx.strokeStyle = '#ede6d8';
+        ctx.lineWidth = 2;
+        ctx.strokeRect(frameX, frameY, frameW, frameH);
+      };
+      draw();
+
+      let dragging = false;
+      let lastX = 0, lastY = 0;
+      canvas.onpointerdown = (e) => {
+        dragging = true;
+        lastX = e.clientX; lastY = e.clientY;
+        canvas.setPointerCapture(e.pointerId);
+      };
+      canvas.onpointermove = (e) => {
+        if (!dragging) return;
+        panX += e.clientX - lastX;
+        panY += e.clientY - lastY;
+        lastX = e.clientX; lastY = e.clientY;
+        draw();
+      };
+      canvas.onpointerup = () => { dragging = false; };
+      canvas.onpointercancel = () => { dragging = false; };
+
+      const ctrlRow = document.createElement('div');
+      ctrlRow.className = 'crop-ctrls';
+      const zoomLbl = document.createElement('span');
+      zoomLbl.className = 'sub'; zoomLbl.textContent = 'Zoom';
+      const zoomInp = document.createElement('input');
+      zoomInp.type = 'range'; zoomInp.min = '1'; zoomInp.max = '4.5'; zoomInp.step = '0.05'; zoomInp.value = '1';
+      zoomInp.style.flex = '1';
+      zoomInp.oninput = () => { zoom = Number(zoomInp.value); draw(); };
+
+      const rotBtn = document.createElement('button');
+      rotBtn.type = 'button'; rotBtn.className = 'btn mini';
+      rotBtn.innerHTML = `${ico('repeat', 12)} Girar 90°`;
+      rotBtn.onclick = () => { rot = (rot + 90) % 360; panX = 0; panY = 0; draw(); };
+      ctrlRow.append(zoomLbl, zoomInp, rotBtn);
+
+      const foot = document.createElement('div');
+      foot.className = 'modal-foot';
+      const cancel = document.createElement('button');
+      cancel.type = 'button'; cancel.className = 'btn'; cancel.textContent = 'Cancelar';
+      cancel.onclick = close;
+
+      const okBtn = document.createElement('button');
+      okBtn.type = 'button'; okBtn.className = 'btn primary'; okBtn.textContent = 'Usar lombada';
+      okBtn.onclick = () => {
+        // Exporta recorte limpo 110x460px JPEG ~15KB
+        const out = document.createElement('canvas');
+        out.width = 110;
+        out.height = 460;
+        const octx = out.getContext('2d');
+        const ratioX = out.width / frameW;
+        const ratioY = out.height / frameH;
+        const ratio = (ratioX + ratioY) / 2;
+
+        const isRot90 = rot === 90 || rot === 270;
+        const iw = isRot90 ? img.height : img.width;
+        const ih = isRot90 ? img.width : img.height;
+        const baseScale = Math.max(frameW / iw, frameH / ih);
+        const s = baseScale * zoom * ratio;
+
+        octx.fillStyle = '#12100f';
+        octx.fillRect(0, 0, out.width, out.height);
+        octx.save();
+        octx.translate(out.width / 2 + panX * ratioX, out.height / 2 + panY * ratioY);
+        octx.rotate((rot * Math.PI) / 180);
+        octx.scale(s, s);
+        octx.drawImage(img, -img.width / 2, -img.height / 2);
+        octx.restore();
+
+        const dataUrl = out.toDataURL('image/jpeg', 0.78);
+        close();
+        onConfirm(dataUrl);
+      };
+
+      foot.append(cancel, okBtn);
+      box.append(h, sub, stage, ctrlRow, foot);
+      backdrop.appendChild(box);
+      document.body.appendChild(backdrop);
+    };
+    img.src = reader.result;
+  };
+  reader.readAsDataURL(file);
+}
+
+function triggerSpinePhotoPicker(book, photoApi, onUpdated) {
+  if (!photoApi?.savePhoto) {
+    alert('Função de fotos indisponível no momento.');
+    return;
+  }
+  const inp = document.createElement('input');
+  inp.type = 'file';
+  inp.accept = 'image/*';
+  inp.onchange = () => {
+    const file = inp.files?.[0];
+    if (!file) return;
+    openSpineCropModal(file, async (dataUrl) => {
+      const id = book.spinePhotoId || uid('sp');
+      spinePhotoCache.set(id, dataUrl);
+      book.spinePhotoId = id;
+      try {
+        await photoApi.savePhoto(id, dataUrl);
+      } catch (_) {}
+      onUpdated();
+    });
+  };
+  inp.click();
+}
+
+function loadSpinePhotoInto(spineEl, photoId, photoApi) {
+  if (!photoId) return;
+  const apply = (url) => {
+    if (!url || !spineEl.isConnected) return;
+    spineEl.classList.add('has-photo');
+    let img = spineEl.querySelector('.spine-photo-img');
+    if (!img) {
+      img = document.createElement('img');
+      img.className = 'spine-photo-img';
+      img.alt = '';
+      img.draggable = false;
+      spineEl.prepend(img);
+    }
+    img.src = url;
+  };
+  if (spinePhotoCache.has(photoId)) {
+    apply(spinePhotoCache.get(photoId));
+    return;
+  }
+  if (!photoApi?.loadPhoto) return;
+  photoApi.loadPhoto(photoId).then((url) => {
+    if (url) {
+      spinePhotoCache.set(photoId, url);
+      apply(url);
+    }
+  }).catch(() => {});
 }
 
 function countReadsInYear(book, year) {
@@ -259,6 +494,39 @@ function sortBooks(list) {
   return [...list];
 }
 
+function getOrderedOwnedBooks(data, pool) {
+  return [...pool].sort((a, b) => {
+    const oa = typeof a.shelfOrder === 'number' ? a.shelfOrder : 99999;
+    const ob = typeof b.shelfOrder === 'number' ? b.shelfOrder : 99999;
+    if (oa !== ob) return oa - ob;
+    return a.title.localeCompare(b.title, 'pt-BR');
+  });
+}
+
+function reorderOwnedBook(data, draggedId, targetId, insertAfter) {
+  if (!draggedId || !targetId || draggedId === targetId) return false;
+  const owned = getOrderedOwnedBooks(data, data.books.filter((b) => b.status === 'library' || b.status === 'reading'));
+  const fromIdx = owned.findIndex((b) => b.id === draggedId);
+  if (fromIdx < 0) return false;
+  const [moved] = owned.splice(fromIdx, 1);
+  let toIdx = owned.findIndex((b) => b.id === targetId);
+  if (toIdx < 0) return false;
+  if (insertAfter) toIdx++;
+  owned.splice(toIdx, 0, moved);
+  owned.forEach((b, i) => { b.shelfOrder = i; });
+  return true;
+}
+
+function moveOwnedBookStep(data, bookId, dir) {
+  const owned = getOrderedOwnedBooks(data, data.books.filter((b) => b.status === 'library' || b.status === 'reading'));
+  const idx = owned.findIndex((b) => b.id === bookId);
+  const target = idx + dir;
+  if (idx < 0 || target < 0 || target >= owned.length) return false;
+  [owned[idx], owned[target]] = [owned[target], owned[idx]];
+  owned.forEach((b, i) => { b.shelfOrder = i; });
+  return true;
+}
+
 function moveBookInArray(data, bookId, dir) {
   const idx = data.books.findIndex((b) => b.id === bookId);
   if (idx < 0) return;
@@ -274,37 +542,6 @@ function moveBookInArray(data, bookId, dir) {
   }
 }
 
-function getBooksInShelf(data, shelfName, pool) {
-  const defaultShelf = data.shelves[0] || DEFAULT_SHELVES[0];
-  return pool
-    .filter((b) => {
-      const sh = b.shelf && data.shelves.includes(b.shelf) ? b.shelf : defaultShelf;
-      return sh === shelfName;
-    })
-    .sort((a, b) => {
-      const oa = typeof a.shelfOrder === 'number' ? a.shelfOrder : 9999;
-      const ob = typeof b.shelfOrder === 'number' ? b.shelfOrder : 9999;
-      if (oa !== ob) return oa - ob;
-      return a.title.localeCompare(b.title, 'pt-BR');
-    });
-}
-
-function moveBookOnShelf(data, book, dir) {
-  const defaultShelf = data.shelves[0] || DEFAULT_SHELVES[0];
-  const shelfName = book.shelf && data.shelves.includes(book.shelf) ? book.shelf : defaultShelf;
-  const owned = data.books.filter((b) => b.status === 'library' || b.status === 'reading');
-  const list = getBooksInShelf(data, shelfName, owned);
-  const idx = list.findIndex((x) => x.id === book.id);
-  const target = idx + dir;
-  if (idx < 0 || target < 0 || target >= list.length) return false;
-  [list[idx], list[target]] = [list[target], list[idx]];
-  list.forEach((x, i) => {
-    x.shelf = shelfName;
-    x.shelfOrder = i;
-  });
-  return true;
-}
-
 function makeSortSelect(onChange) {
   const sel = document.createElement('select');
   sel.className = 'inp';
@@ -314,7 +551,7 @@ function makeSortSelect(onChange) {
     ['za', 'Ordem: Z–A'],
     ['recent', 'Mais recentes'],
     ['year', 'Por ano lido'],
-    ['manual', 'Personalizada (↑ ↓)']
+    ['manual', 'Personalizada']
   ].forEach(([v, l]) => {
     const o = document.createElement('option');
     o.value = v; o.textContent = l;
@@ -332,10 +569,7 @@ function makeBookCoverNode(book, large = false) {
     img.alt = book.title;
     img.className = large ? 'book-detail-cover' : 'book-mini-cover';
     img.loading = 'lazy';
-    img.onerror = () => {
-      const fb = makeFallbackCover(book, large);
-      img.replaceWith(fb);
-    };
+    img.onerror = () => { img.replaceWith(makeFallbackCover(book, large)); };
     return img;
   }
   return makeFallbackCover(book, large);
@@ -347,14 +581,21 @@ function makeFallbackCover(book, large = false) {
   div.className = (large ? 'book-detail-cover' : 'book-mini-cover') + ' fallback-cover';
   div.style.background = bg;
   div.style.color = isLightHex(bg) ? '#181512' : '#f2ece1';
-  div.innerHTML = `<span class="fc-title">${book.title}</span>${book.author ? `<small class="fc-author">${book.author}</small>` : ''}`;
+  const t = document.createElement('span');
+  t.className = 'fc-title'; t.textContent = book.title;
+  div.appendChild(t);
+  if (book.author) {
+    const a = document.createElement('small');
+    a.className = 'fc-author'; a.textContent = book.author;
+    div.appendChild(a);
+  }
   return div;
 }
 
 // ============ MODAL: FICHA DO LIVRO (AO TOCAR NA LOMBADA) ============
 function openBookDetailModal(data, book, callbacks) {
   editingModal = true;
-  const { onSave, onStartReading } = callbacks;
+  const { onSave, onStartReading, photoApi } = callbacks;
   const backdrop = document.createElement('div');
   backdrop.className = 'modal-backdrop';
   const box = document.createElement('div');
@@ -379,14 +620,14 @@ function openBookDetailModal(data, book, callbacks) {
     aut.textContent = book.author || 'Autor não informado';
 
     const st = document.createElement('div');
-    st.className = 'book-status-line' + (book.readCount > 0 ? ' read' : '');
+    st.className = 'book-status-line ico-text' + (book.readCount > 0 ? ' read' : '');
     if (book.status === 'reading') {
-      st.textContent = book.totalPages > 0
-        ? `📖 Lendo agora · Pág. ${book.currentPage || 0}/${book.totalPages}`
-        : '📖 Lendo agora';
+      st.append(icoEl('book-open', 13), document.createTextNode(
+        book.totalPages > 0 ? `Lendo agora · Pág. ${book.currentPage || 0}/${book.totalPages}` : 'Lendo agora'
+      ));
     } else if (book.readCount > 0) {
       const yrs = book.readYears?.length ? ` (${book.readYears.join(', ')})` : '';
-      st.textContent = `✓ Lido ${book.readCount}x${yrs}`;
+      st.append(icoEl('check', 13), document.createTextNode(`Lido ${book.readCount}x${yrs}`));
     } else {
       st.textContent = 'Na estante (não lido)';
     }
@@ -416,40 +657,34 @@ function openBookDetailModal(data, book, callbacks) {
       box.appendChild(syn);
     }
 
-    // Controle de posição na estante
+    // Posição na estante + Foto real da lombada
     if (book.status === 'library' || book.status === 'reading') {
-      const defaultShelf = data.shelves[0] || DEFAULT_SHELVES[0];
-      const curShelf = book.shelf && data.shelves.includes(book.shelf) ? book.shelf : defaultShelf;
-      const owned = data.books.filter((b) => b.status === 'library' || b.status === 'reading');
-      const shelfBooks = getBooksInShelf(data, curShelf, owned);
-      const posIdx = shelfBooks.findIndex((x) => x.id === book.id);
+      const owned = getOrderedOwnedBooks(data, data.books.filter((b) => b.status === 'library' || b.status === 'reading'));
+      const posIdx = owned.findIndex((x) => x.id === book.id);
 
       const posBox = document.createElement('div');
       posBox.className = 'shelf-pos-box';
 
-      const selShelf = document.createElement('select');
-      selShelf.className = 'inp';
-      selShelf.style.flex = '1';
-      data.shelves.forEach((sh) => {
-        const o = document.createElement('option');
-        o.value = sh; o.textContent = sh;
-        if (sh === curShelf) o.selected = true;
-        selShelf.appendChild(o);
-      });
-      selShelf.onchange = () => {
-        book.shelf = selShelf.value;
-        book.shelfOrder = getBooksInShelf(data, selShelf.value, owned).length;
-        onSave(false);
-        renderContent();
+      const btnPhoto = document.createElement('button');
+      btnPhoto.type = 'button';
+      btnPhoto.className = 'btn mini';
+      btnPhoto.innerHTML = `${ico('camera', 13)} ${book.spinePhotoId ? 'Trocar lombada' : 'Foto da lombada'}`;
+      btnPhoto.onclick = () => {
+        backdrop.remove();
+        editingModal = false;
+        triggerSpinePhotoPicker(book, photoApi, () => onSave(true));
       };
+
+      const spacer = document.createElement('div');
+      spacer.style.flex = '1';
 
       const btnLeft = document.createElement('button');
       btnLeft.className = 'btn mini';
-      btnLeft.textContent = '←';
-      btnLeft.title = 'Mover para a esquerda na prateleira';
+      btnLeft.innerHTML = ico('arrow-left', 13);
+      btnLeft.title = 'Mover para a esquerda';
       btnLeft.disabled = posIdx <= 0;
       btnLeft.onclick = () => {
-        if (moveBookOnShelf(data, book, -1)) {
+        if (moveOwnedBookStep(data, book.id, -1)) {
           onSave(false);
           renderContent();
         }
@@ -458,21 +693,21 @@ function openBookDetailModal(data, book, callbacks) {
       const posLbl = document.createElement('span');
       posLbl.className = 'sub';
       posLbl.style.whiteSpace = 'nowrap';
-      posLbl.textContent = `${posIdx + 1}/${shelfBooks.length}`;
+      posLbl.textContent = `#${posIdx + 1}`;
 
       const btnRight = document.createElement('button');
       btnRight.className = 'btn mini';
-      btnRight.textContent = '→';
-      btnRight.title = 'Mover para a direita na prateleira';
-      btnRight.disabled = posIdx < 0 || posIdx >= shelfBooks.length - 1;
+      btnRight.innerHTML = ico('arrow-right', 13);
+      btnRight.title = 'Mover para a direita';
+      btnRight.disabled = posIdx < 0 || posIdx >= owned.length - 1;
       btnRight.onclick = () => {
-        if (moveBookOnShelf(data, book, 1)) {
+        if (moveOwnedBookStep(data, book.id, 1)) {
           onSave(false);
           renderContent();
         }
       };
 
-      posBox.append(selShelf, btnLeft, posLbl, btnRight);
+      posBox.append(btnPhoto, spacer, btnLeft, posLbl, btnRight);
       box.appendChild(posBox);
     }
 
@@ -486,7 +721,7 @@ function openBookDetailModal(data, book, callbacks) {
     if (book.status !== 'reading') {
       const readBtn = document.createElement('button');
       readBtn.className = 'btn primary';
-      readBtn.textContent = book.readCount > 0 ? '🔁 Reler' : '📖 Começar a ler';
+      readBtn.innerHTML = book.readCount > 0 ? `${ico('repeat', 13)} Reler` : `${ico('book-open', 13)} Começar a ler`;
       readBtn.onclick = () => {
         book.status = 'reading';
         close();
@@ -499,7 +734,7 @@ function openBookDetailModal(data, book, callbacks) {
     if (!data.roadmap.includes(book.id)) {
       const rmBtn = document.createElement('button');
       rmBtn.className = 'btn';
-      rmBtn.textContent = '+ Roteiro';
+      rmBtn.innerHTML = `${ico('plus', 13)} Roteiro`;
       rmBtn.onclick = () => {
         data.roadmap.push(book.id);
         onSave(false);
@@ -516,7 +751,7 @@ function openBookDetailModal(data, book, callbacks) {
     edBtn.onclick = () => {
       backdrop.remove();
       editingModal = false;
-      openBookModal(data, { book }, () => onSave(true));
+      openBookModal(data, { book, photoApi }, () => onSave(true));
     };
     const closeBtn = document.createElement('button');
     closeBtn.className = 'btn';
@@ -533,11 +768,11 @@ function openBookDetailModal(data, book, callbacks) {
   document.body.appendChild(backdrop);
 }
 
-// ============ MODAL: ADICIONAR / EDITAR LIVRO (+ BUSCA ONLINE) ============
+// ============ MODAL: ADICIONAR / EDITAR LIVRO ============
 function openBookModal(data, opts, onSave) {
   editingModal = true;
+  const photoApi = opts.photoApi;
   const isNew = !opts.book;
-  const defaultShelf = data.shelves[0] || DEFAULT_SHELVES[0];
   const b = opts.book ? JSON.parse(JSON.stringify(opts.book)) : {
     id: uid(),
     title: '',
@@ -552,7 +787,7 @@ function openBookModal(data, opts, onSave) {
     lastReadDate: '',
     coverUrl: '',
     spineColor: '',
-    shelf: defaultShelf,
+    spinePhotoId: '',
     shelfOrder: data.books.length,
     description: ''
   };
@@ -567,7 +802,6 @@ function openBookModal(data, opts, onSave) {
   const h = document.createElement('h2');
   h.textContent = isNew ? (opts.addToRoadmap ? 'Novo Livro (direto no Roteiro)' : 'Adicionar Livro') : 'Editar Livro';
 
-  // Busca automática no Google Books / Open Library
   const searchWrap = document.createElement('div');
   searchWrap.className = 'book-online-search';
   const sRow = document.createElement('div');
@@ -577,7 +811,7 @@ function openBookModal(data, opts, onSave) {
   const btnSearch = document.createElement('button');
   btnSearch.type = 'button'; btnSearch.className = 'btn';
   btnSearch.style.whiteSpace = 'nowrap';
-  btnSearch.textContent = '🔍 Capa';
+  btnSearch.innerHTML = `${ico('search', 13)} Capa`;
   sRow.append(inTitle, btnSearch);
 
   const sResults = document.createElement('div');
@@ -587,13 +821,12 @@ function openBookModal(data, opts, onSave) {
   const inAuthor = document.createElement('input');
   inAuthor.className = 'inp'; inAuthor.placeholder = 'Autor'; inAuthor.value = b.author;
 
-  // Preview da capa + URL manual
   const coverRow = document.createElement('div');
   coverRow.className = 'cover-edit-row';
   const coverPrevWrap = document.createElement('div');
   const inCoverUrl = document.createElement('input');
   inCoverUrl.className = 'inp';
-  inCoverUrl.placeholder = 'URL da capa (preenchida pela busca ou cole um link)';
+  inCoverUrl.placeholder = 'URL da capa (ou use Buscar Capa)';
   inCoverUrl.value = b.coverUrl || '';
 
   const refreshCoverPreview = () => {
@@ -608,14 +841,60 @@ function openBookModal(data, opts, onSave) {
   inCoverUrl.oninput = refreshCoverPreview;
   coverRow.append(coverPrevWrap, inCoverUrl);
 
+  // Foto real da lombada
+  const spinePhotoRow = document.createElement('div');
+  spinePhotoRow.style.cssText = 'display:flex; gap:8px; align-items:center; flex-wrap:wrap;';
+  const btnSpinePhoto = document.createElement('button');
+  btnSpinePhoto.type = 'button';
+  btnSpinePhoto.className = 'btn mini';
+  const updateSpineBtnLabel = () => {
+    btnSpinePhoto.innerHTML = `${ico('camera', 13)} ${b.spinePhotoId ? 'Trocar foto da lombada' : 'Foto real da lombada'}`;
+  };
+  updateSpineBtnLabel();
+
+  const btnRmSpinePhoto = document.createElement('button');
+  btnRmSpinePhoto.type = 'button';
+  btnRmSpinePhoto.className = 'btn mini danger' + (b.spinePhotoId ? '' : ' hidden');
+  btnRmSpinePhoto.textContent = 'Remover foto';
+  btnRmSpinePhoto.onclick = () => {
+    const oldId = b.spinePhotoId;
+    b.spinePhotoId = '';
+    spinePhotoCache.delete(oldId);
+    if (oldId && photoApi?.deletePhoto) photoApi.deletePhoto(oldId).catch(() => {});
+    updateSpineBtnLabel();
+    btnRmSpinePhoto.classList.add('hidden');
+  };
+
+  btnSpinePhoto.onclick = () => {
+    if (!photoApi?.savePhoto) { alert('Função de fotos indisponível.'); return; }
+    const inp = document.createElement('input');
+    inp.type = 'file';
+    inp.accept = 'image/*';
+    inp.onchange = () => {
+      const file = inp.files?.[0];
+      if (!file) return;
+      openSpineCropModal(file, async (dataUrl) => {
+        editingModal = true;
+        const id = b.spinePhotoId || uid('sp');
+        spinePhotoCache.set(id, dataUrl);
+        b.spinePhotoId = id;
+        try { await photoApi.savePhoto(id, dataUrl); } catch (_) {}
+        updateSpineBtnLabel();
+        btnRmSpinePhoto.classList.remove('hidden');
+      });
+    };
+    inp.click();
+  };
+  spinePhotoRow.append(btnSpinePhoto, btnRmSpinePhoto);
+
   const rowStatus = document.createElement('div');
   rowStatus.className = 'edit-row';
   const selStatus = document.createElement('select');
   selStatus.className = 'inp';
   [
-    ['reading', '📖 Lendo agora'],
-    ['library', '🏛️ Já tenho (Biblioteca)'],
-    ['wishlist', '🛒 Falta comprar (Quero ter)']
+    ['reading', 'Lendo agora'],
+    ['library', 'Já tenho (Biblioteca)'],
+    ['wishlist', 'Falta comprar (Quero ter)']
   ].forEach(([v, l]) => {
     const o = document.createElement('option');
     o.value = v; o.textContent = l;
@@ -629,19 +908,9 @@ function openBookModal(data, opts, onSave) {
   inTotalP.value = b.totalPages || '';
   rowStatus.append(selStatus, inTotalP);
 
-  // Prateleira + Cor da Lombada
-  const selShelf = document.createElement('select');
-  selShelf.className = 'inp';
-  data.shelves.forEach((sh) => {
-    const o = document.createElement('option');
-    o.value = sh; o.textContent = `Prateleira: ${sh}`;
-    if ((b.shelf || defaultShelf) === sh) o.selected = true;
-    selShelf.appendChild(o);
-  });
-
   const colorLbl = document.createElement('div');
   colorLbl.className = 'sub';
-  colorLbl.textContent = 'Cor da lombada na estante:';
+  colorLbl.textContent = 'Cor da lombada (também usada para ordenar por cor):';
   const colorRow = document.createElement('div');
   colorRow.className = 'spine-color-picker';
   const renderColorDots = () => {
@@ -674,7 +943,7 @@ function openBookModal(data, opts, onSave) {
     sResults.innerHTML = '<div class="sub">Procurando capa e informações...</div>';
     const items = await searchBooksOnline(q);
     btnSearch.disabled = false;
-    btnSearch.textContent = '🔍 Capa';
+    btnSearch.innerHTML = `${ico('search', 13)} Capa`;
 
     sResults.innerHTML = '';
     if (!items.length) {
@@ -685,13 +954,27 @@ function openBookModal(data, opts, onSave) {
       const btn = document.createElement('button');
       btn.type = 'button';
       btn.className = 'online-res-btn';
-      btn.innerHTML = `
-        ${it.coverUrl ? `<img src="${it.coverUrl}" alt="" class="online-res-img">` : '<div class="online-res-img empty">📚</div>'}
-        <div class="online-res-txt">
-          <strong>${it.title}</strong>
-          <span>${it.author || 'Autor desconhecido'}${it.totalPages ? ` · ${it.totalPages} pág.` : ''}</span>
-        </div>
-      `;
+
+      if (it.coverUrl) {
+        const im = document.createElement('img');
+        im.src = it.coverUrl; im.alt = ''; im.className = 'online-res-img';
+        btn.appendChild(im);
+      } else {
+        const emp = document.createElement('div');
+        emp.className = 'online-res-img empty';
+        emp.innerHTML = ico('books', 16);
+        btn.appendChild(emp);
+      }
+
+      const txt = document.createElement('div');
+      txt.className = 'online-res-txt';
+      const st = document.createElement('strong');
+      st.textContent = it.title;
+      const sp = document.createElement('span');
+      sp.textContent = `${it.author || 'Autor desconhecido'}${it.totalPages ? ` · ${it.totalPages} pág.` : ''}`;
+      txt.append(st, sp);
+      btn.appendChild(txt);
+
       btn.onclick = () => {
         if (!inTitle.value.trim() || isNew) inTitle.value = it.title;
         if (!inAuthor.value.trim() && it.author) inAuthor.value = it.author;
@@ -740,7 +1023,7 @@ function openBookModal(data, opts, onSave) {
       thGrid.appendChild(btn);
     });
     const addTh = document.createElement('button');
-    addTh.type = 'button'; addTh.className = 'tab'; addTh.textContent = '+ Tema';
+    addTh.type = 'button'; addTh.className = 'tab ico-text'; addTh.innerHTML = `${ico('plus', 11)} Tema`;
     addTh.onclick = () => {
       const n = prompt('Nome do novo tema:');
       if (!n || !n.trim()) return;
@@ -759,6 +1042,10 @@ function openBookModal(data, opts, onSave) {
     const del = document.createElement('button');
     del.type = 'button'; del.className = 'btn danger'; del.textContent = 'Excluir';
     del.onclick = () => {
+      if (b.spinePhotoId && photoApi?.deletePhoto) {
+        photoApi.deletePhoto(b.spinePhotoId).catch(() => {});
+        spinePhotoCache.delete(b.spinePhotoId);
+      }
       data.books = data.books.filter((x) => x.id !== b.id);
       data.roadmap = data.roadmap.filter((id) => id !== b.id);
       close(); onSave();
@@ -776,7 +1063,6 @@ function openBookModal(data, opts, onSave) {
     b.author = inAuthor.value.trim();
     b.coverUrl = cleanCoverUrl(inCoverUrl.value.trim());
     b.status = selStatus.value;
-    b.shelf = selShelf.value;
     b.totalPages = Math.max(0, Number(inTotalP.value) || 0);
     b.themes = [...selectedThemes];
 
@@ -798,7 +1084,7 @@ function openBookModal(data, opts, onSave) {
     close(); onSave();
   };
   foot.append(cancel, save);
-  box.append(h, searchWrap, inAuthor, coverRow, rowStatus, selShelf, colorLbl, colorRow, rowHist, thLbl, thGrid, foot);
+  box.append(h, searchWrap, inAuthor, coverRow, spinePhotoRow, rowStatus, colorLbl, colorRow, rowHist, thLbl, thGrid, foot);
   backdrop.appendChild(box);
   document.body.appendChild(backdrop);
   inTitle.focus();
@@ -816,7 +1102,7 @@ function openPickRoadmapModal(data, onSave) {
   const h = document.createElement('h2');
   h.textContent = 'Adicionar ao Roteiro';
   const inQ = document.createElement('input');
-  inQ.className = 'inp'; inQ.placeholder = '🔍 Filtrar por título ou autor...';
+  inQ.className = 'inp'; inQ.placeholder = 'Filtrar por título ou autor...';
   const list = document.createElement('div');
   list.className = 'slot-pick-list';
   list.style.maxHeight = '50dvh';
@@ -838,9 +1124,9 @@ function openPickRoadmapModal(data, onSave) {
     }
     candidates.forEach((b) => {
       const btn = document.createElement('button');
-      btn.className = 'slot-pick-btn';
-      const st = b.status === 'wishlist' ? '🛒' : b.status === 'reading' ? '📖' : '🏛️';
-      btn.textContent = `${st} ${b.title}${b.author ? ' — ' + b.author : ''}`;
+      btn.className = 'slot-pick-btn ico-text';
+      const ic = b.status === 'wishlist' ? 'bag' : b.status === 'reading' ? 'book-open' : 'books';
+      btn.append(icoEl(ic, 14), document.createTextNode(`${b.title}${b.author ? ' — ' + b.author : ''}`));
       btn.onclick = () => {
         data.roadmap.push(b.id);
         close(); onSave();
@@ -873,7 +1159,7 @@ function openBatchImportModal(data, onSave) {
   h.textContent = 'Importar Lista de Livros';
   const sub = document.createElement('div');
   sub.className = 'sub';
-  sub.textContent = 'Cole um JSON ou 1 livro por linha no formato: Título | Autor | Temas (separados por vírgula) | Ano (ou "Não lido")';
+  sub.textContent = 'Cole um JSON ou 1 livro por linha: Título | Autor | Temas (vírgula) | Ano (ou "Não lido")';
 
   const ta = document.createElement('textarea');
   ta.className = 'inp';
@@ -892,7 +1178,6 @@ function openBatchImportModal(data, onSave) {
     if (!raw) return;
     try {
       let added = 0;
-      const defaultShelf = data.shelves[0] || DEFAULT_SHELVES[0];
       if (raw.startsWith('[') || raw.startsWith('{')) {
         const parsed = JSON.parse(raw);
         const arr = Array.isArray(parsed) ? parsed : (parsed.books || []);
@@ -915,7 +1200,7 @@ function openBatchImportModal(data, onSave) {
             lastReadDate: '',
             coverUrl: it.coverUrl || '',
             spineColor: it.spineColor || '',
-            shelf: it.shelf || defaultShelf,
+            spinePhotoId: '',
             shelfOrder: data.books.length,
             description: it.description || ''
           });
@@ -946,7 +1231,7 @@ function openBatchImportModal(data, onSave) {
             lastReadDate: '',
             coverUrl: '',
             spineColor: '',
-            shelf: defaultShelf,
+            spinePhotoId: '',
             shelfOrder: data.books.length,
             description: ''
           });
@@ -965,13 +1250,141 @@ function openBatchImportModal(data, onSave) {
   document.body.appendChild(backdrop);
 }
 
-// ============ RENDERIZADOR DA ESTANTE VIRTUAL ============
-function buildVirtualShelf(data, filteredBooks, callbacks) {
-  const { onSave, onStartReading } = callbacks;
+// ============ EMPACOTAMENTO EM PRATELEIRAS FIXAS E ESTANTES (3 POR ESTANTE) ============
+function packBooksIntoRows(books, maxRowWidth, labelPrefix = '') {
+  const rows = [];
+  const gap = 3;
+  let cur = [];
+  let accW = 0;
+
+  books.forEach((b) => {
+    const { width } = getSpineDimensions(b);
+    const needed = cur.length ? width + gap : width;
+    if (cur.length && accW + needed > maxRowWidth) {
+      rows.push({
+        label: labelPrefix ? (rows.length === 0 ? labelPrefix : `${labelPrefix} (cont.)`) : '',
+        books: cur
+      });
+      cur = [b];
+      accW = width;
+    } else {
+      cur.push(b);
+      accW += needed;
+    }
+  });
+  if (cur.length) {
+    rows.push({
+      label: labelPrefix ? (rows.length === 0 ? labelPrefix : `${labelPrefix} (cont.)`) : '',
+      books: cur
+    });
+  }
+  return rows;
+}
+
+function attachSpineDrag(spine, book, canDrag, data, caseEl, onReorder, onTap) {
+  let holdTimer = null;
+  let isDragging = false;
+  let startX = 0, startY = 0;
+  let ghost = null;
+  let dropTargetId = null;
+  let dropAfter = false;
+
+  const clearIndicators = () => {
+    caseEl.querySelectorAll('.book-spine.drop-before, .book-spine.drop-after').forEach((el) => {
+      el.classList.remove('drop-before', 'drop-after');
+    });
+  };
+
+  const cleanup = () => {
+    clearTimeout(holdTimer);
+    holdTimer = null;
+    if (ghost) { ghost.remove(); ghost = null; }
+    spine.classList.remove('is-dragging');
+    caseEl.classList.remove('is-reordering');
+    clearIndicators();
+  };
+
+  spine.addEventListener('pointerdown', (e) => {
+    if (e.button && e.button !== 0) return;
+    startX = e.clientX;
+    startY = e.clientY;
+    isDragging = false;
+    dropTargetId = null;
+
+    if (!canDrag) return;
+
+    holdTimer = setTimeout(() => {
+      isDragging = true;
+      if (navigator.vibrate) navigator.vibrate(18);
+      spine.classList.add('is-dragging');
+      caseEl.classList.add('is-reordering');
+
+      const rect = spine.getBoundingClientRect();
+      ghost = spine.cloneNode(true);
+      ghost.classList.remove('is-dragging');
+      ghost.classList.add('spine-drag-ghost');
+      ghost.style.width = `${rect.width}px`;
+      ghost.style.height = `${rect.height}px`;
+      ghost.style.left = `${e.clientX - rect.width / 2}px`;
+      ghost.style.top = `${e.clientY - rect.height / 2}px`;
+      document.body.appendChild(ghost);
+      try { spine.setPointerCapture(e.pointerId); } catch (_) {}
+    }, 260);
+  });
+
+  spine.addEventListener('pointermove', (e) => {
+    if (!isDragging) {
+      if (holdTimer && Math.hypot(e.clientX - startX, e.clientY - startY) > 10) {
+        clearTimeout(holdTimer);
+        holdTimer = null;
+      }
+      return;
+    }
+    e.preventDefault();
+    if (ghost) {
+      const r = ghost.getBoundingClientRect();
+      ghost.style.left = `${e.clientX - r.width / 2}px`;
+      ghost.style.top = `${e.clientY - r.height / 2}px`;
+    }
+
+    clearIndicators();
+    dropTargetId = null;
+    const els = document.elementsFromPoint(e.clientX, e.clientY);
+    const over = els.find((el) => el.classList?.contains('book-spine') && el !== spine && !el.classList.contains('spine-drag-ghost'));
+    if (over && over.dataset.bookId) {
+      const or = over.getBoundingClientRect();
+      dropTargetId = over.dataset.bookId;
+      dropAfter = e.clientX > (or.left + or.width / 2);
+      over.classList.add(dropAfter ? 'drop-after' : 'drop-before');
+    }
+  });
+
+  spine.addEventListener('pointerup', (e) => {
+    if (isDragging) {
+      const moved = dropTargetId && reorderOwnedBook(data, book.id, dropTargetId, dropAfter);
+      cleanup();
+      isDragging = false;
+      if (moved) onReorder();
+      return;
+    }
+    cleanup();
+    if (Math.hypot(e.clientX - startX, e.clientY - startY) < 12) {
+      onTap();
+    }
+  });
+
+  spine.addEventListener('pointercancel', () => {
+    cleanup();
+    isDragging = false;
+  });
+}
+
+// ============ RENDERIZADOR DA ESTANTE VIRTUAL V2 ============
+function buildVirtualShelf(data, filteredBooks, containerWidth, callbacks) {
+  const { onSave, onStartReading, photoApi } = callbacks;
   const wrap = document.createElement('div');
   wrap.className = `bookshelf-stage theme-${data.shelfTheme || 'amoled'}`;
 
-  // Barra superior da estante (agrupamento + visual + buscar capas)
   const ctrl = document.createElement('div');
   ctrl.className = 'shelf-controls';
 
@@ -979,16 +1392,20 @@ function buildVirtualShelf(data, filteredBooks, callbacks) {
   grpSel.className = 'inp';
   grpSel.style.width = 'auto';
   [
-    ['custom', 'Organizar: Minhas prateleiras'],
-    ['theme', 'Organizar: Por tema'],
-    ['color', 'Organizar: Por cor']
+    ['custom', 'Organizar: Minha estante'],
+    ['color', 'Organizar: Gradiente de cor'],
+    ['theme', 'Organizar: Por tema']
   ].forEach(([v, l]) => {
     const o = document.createElement('option');
     o.value = v; o.textContent = l;
     if (shelfGroupBy === v) o.selected = true;
     grpSel.appendChild(o);
   });
-  grpSel.onchange = () => { shelfGroupBy = grpSel.value; onSave(true, false); };
+  grpSel.onchange = () => {
+    shelfGroupBy = grpSel.value;
+    activeBookcaseIdx = 0;
+    onSave(true, false);
+  };
 
   const themeSel = document.createElement('select');
   themeSel.className = 'inp';
@@ -1005,13 +1422,13 @@ function buildVirtualShelf(data, filteredBooks, callbacks) {
   });
   themeSel.onchange = () => { data.shelfTheme = themeSel.value; onSave(true, true); };
 
-  const missingCovers = filteredBooks.filter((b) => !b.coverUrl);
   ctrl.append(grpSel, themeSel);
 
+  const missingCovers = filteredBooks.filter((b) => !b.coverUrl);
   if (missingCovers.length) {
     const autoBtn = document.createElement('button');
     autoBtn.className = 'btn mini';
-    autoBtn.textContent = `✨ Buscar capas (${missingCovers.length})`;
+    autoBtn.innerHTML = `${ico('sparkles', 13)} Buscar capas (${missingCovers.length})`;
     autoBtn.onclick = async () => {
       if (!navigator.onLine) { alert('Você está offline. Conecte-se para buscar capas.'); return; }
       editingModal = true;
@@ -1034,156 +1451,214 @@ function buildVirtualShelf(data, filteredBooks, callbacks) {
     };
     ctrl.appendChild(autoBtn);
   }
-
   wrap.appendChild(ctrl);
 
-  // Monta as prateleiras conforme o agrupamento escolhido
-  let groups = [];
+  // Largura fixa real de cada prateleira
+  const maxRowWidth = Math.max(240, containerWidth - 52);
+
+  // Empacota prateleiras conforme modo
+  let allShelves = [];
   if (shelfGroupBy === 'custom') {
-    groups = data.shelves.map((shName, sIdx) => ({
-      name: shName,
-      customIdx: sIdx,
-      books: getBooksInShelf(data, shName, filteredBooks)
-    }));
-  } else if (shelfGroupBy === 'theme') {
+    const ordered = getOrderedOwnedBooks(data, filteredBooks);
+    allShelves = packBooksIntoRows(ordered, maxRowWidth);
+  } else if (shelfGroupBy === 'color') {
+    const ordered = [...filteredBooks].sort(compareByColorGradient);
+    allShelves = packBooksIntoRows(ordered, maxRowWidth);
+  } else {
     const map = new Map();
     filteredBooks.forEach((b) => {
       const th = (b.themes && b.themes[0]) || 'Outros';
       if (!map.has(th)) map.set(th, []);
       map.get(th).push(b);
     });
-    groups = [...map.entries()].map(([name, books]) => ({ name, books }));
-  } else {
-    const order = ['Escuros', 'Quentes', 'Frios', 'Neutros', 'Claros'];
-    const map = new Map(order.map((k) => [k, []]));
-    filteredBooks.forEach((b) => {
-      const g = getSpineColorGroup(getBookSpineColor(b));
-      if (!map.has(g)) map.set(g, []);
-      map.get(g).push(b);
+    [...map.entries()].forEach(([thName, books]) => {
+      const sortedTh = [...books].sort((a, b) => a.title.localeCompare(b.title, 'pt-BR'));
+      allShelves.push(...packBooksIntoRows(sortedTh, maxRowWidth, thName));
     });
-    groups = [...map.entries()].filter(([, arr]) => arr.length > 0).map(([name, books]) => ({ name, books }));
+  }
+
+  // Divide em Estantes de 3 prateleiras cada
+  const bookcases = [];
+  for (let i = 0; i < allShelves.length; i += SHELVES_PER_BOOKCASE) {
+    const slice = allShelves.slice(i, i + SHELVES_PER_BOOKCASE);
+    while (slice.length < SHELVES_PER_BOOKCASE) {
+      slice.push({ label: '', books: [] });
+    }
+    bookcases.push(slice);
+  }
+  if (!bookcases.length) {
+    bookcases.push([
+      { label: '', books: [] },
+      { label: '', books: [] },
+      { label: '', books: [] }
+    ]);
+  }
+
+  if (activeBookcaseIdx >= bookcases.length) activeBookcaseIdx = bookcases.length - 1;
+  if (activeBookcaseIdx < 0) activeBookcaseIdx = 0;
+
+  // Navegador de Estantes (Estante 1 de N)
+  const navBar = document.createElement('div');
+  navBar.className = 'bookcase-nav';
+
+  const prevBtn = document.createElement('button');
+  prevBtn.className = 'btn mini';
+  prevBtn.innerHTML = ico('arrow-left', 13);
+  prevBtn.disabled = activeBookcaseIdx <= 0;
+  prevBtn.onclick = () => { activeBookcaseIdx--; onSave(true, false); };
+
+  const navCenter = document.createElement('div');
+  navCenter.className = 'bookcase-nav-center';
+  const navTitle = document.createElement('span');
+  navTitle.className = 'bookcase-nav-title';
+  navTitle.textContent = bookcases.length > 1
+    ? `Estante ${activeBookcaseIdx + 1} de ${bookcases.length}`
+    : `Estante 1`;
+  navCenter.appendChild(navTitle);
+
+  if (bookcases.length > 1) {
+    const dots = document.createElement('div');
+    dots.className = 'bookcase-dots';
+    bookcases.forEach((_, idx) => {
+      const d = document.createElement('button');
+      d.type = 'button';
+      d.className = 'bookcase-dot' + (idx === activeBookcaseIdx ? ' active' : '');
+      d.setAttribute('aria-label', `Estante ${idx + 1}`);
+      d.onclick = () => { activeBookcaseIdx = idx; onSave(true, false); };
+      dots.appendChild(d);
+    });
+    navCenter.appendChild(dots);
+  }
+
+  const nextBtn = document.createElement('button');
+  nextBtn.className = 'btn mini';
+  nextBtn.innerHTML = ico('arrow-right', 13);
+  nextBtn.disabled = activeBookcaseIdx >= bookcases.length - 1;
+  nextBtn.onclick = () => { activeBookcaseIdx++; onSave(true, false); };
+
+  if (bookcases.length > 1) {
+    navBar.append(prevBtn, navCenter, nextBtn);
+    wrap.appendChild(navBar);
   }
 
   const caseEl = document.createElement('div');
   caseEl.className = 'bookcase';
 
-  groups.forEach((grp) => {
+  // Swipe horizontal para trocar de estante (quando há mais de 1 estante e não está arrastando livro)
+  if (bookcases.length > 1) {
+    let swX = 0, swY = 0;
+    caseEl.addEventListener('touchstart', (e) => {
+      if (caseEl.classList.contains('is-reordering')) return;
+      swX = e.touches[0].clientX;
+      swY = e.touches[0].clientY;
+    }, { passive: true });
+    caseEl.addEventListener('touchend', (e) => {
+      if (caseEl.classList.contains('is-reordering')) return;
+      const dx = e.changedTouches[0].clientX - swX;
+      const dy = e.changedTouches[0].clientY - swY;
+      if (Math.abs(dx) > 55 && Math.abs(dx) > Math.abs(dy) * 1.4) {
+        if (dx < 0 && activeBookcaseIdx < bookcases.length - 1) {
+          activeBookcaseIdx++;
+          onSave(true, false);
+        } else if (dx > 0 && activeBookcaseIdx > 0) {
+          activeBookcaseIdx--;
+          onSave(true, false);
+        }
+      }
+    }, { passive: true });
+  }
+
+  const canDrag = shelfGroupBy === 'custom' && !searchText.trim() && libStatusFilter === 'all' && libThemeFilter === 'all';
+  const curShelves = bookcases[activeBookcaseIdx];
+
+  curShelves.forEach((sh) => {
     const shelfUnit = document.createElement('div');
     shelfUnit.className = 'shelf-unit';
 
-    const sHead = document.createElement('div');
-    sHead.className = 'shelf-head';
-    const sLabel = document.createElement('span');
-    sLabel.className = 'shelf-label';
-    sLabel.textContent = `${grp.name} · ${grp.books.length}`;
-    sHead.appendChild(sLabel);
-
-    if (typeof grp.customIdx === 'number') {
-      const sTools = document.createElement('div');
-      sTools.style.cssText = 'display:flex; gap:4px;';
-      const renBtn = document.createElement('button');
-      renBtn.className = 'btn mini';
-      renBtn.textContent = 'Renomear';
-      renBtn.onclick = () => {
-        const n = prompt('Novo nome da prateleira:', grp.name);
-        if (!n || !n.trim()) return;
-        const clean = n.trim();
-        const old = data.shelves[grp.customIdx];
-        data.shelves[grp.customIdx] = clean;
-        data.books.forEach((b) => { if (b.shelf === old) b.shelf = clean; });
-        onSave(true, true);
-      };
-      sTools.appendChild(renBtn);
-
-      if (data.shelves.length > 1 && grp.books.length === 0) {
-        const delBtn = document.createElement('button');
-        delBtn.className = 'btn mini danger';
-        delBtn.textContent = '✕';
-        delBtn.onclick = () => {
-          data.shelves.splice(grp.customIdx, 1);
-          onSave(true, true);
-        };
-        sTools.appendChild(delBtn);
-      }
-      sHead.appendChild(sTools);
+    if (sh.label) {
+      const sHead = document.createElement('div');
+      sHead.className = 'shelf-head';
+      const sLabel = document.createElement('span');
+      sLabel.className = 'shelf-label';
+      sLabel.textContent = `${sh.label} · ${sh.books.length}`;
+      sHead.appendChild(sLabel);
+      shelfUnit.appendChild(sHead);
     }
 
     const row = document.createElement('div');
-    row.className = 'shelf-row';
+    row.className = 'shelf-row fixed-row';
 
-    if (!grp.books.length) {
-      const empty = document.createElement('div');
-      empty.className = 'shelf-empty';
-      empty.textContent = 'Prateleira vazia — toque em um livro para mover pra cá';
-      row.appendChild(empty);
-    } else {
-      grp.books.forEach((b) => {
-        const bg = getBookSpineColor(b);
-        const light = isLightHex(bg);
-        const { width, height } = getSpineDimensions(b);
+    sh.books.forEach((b) => {
+      const bg = getBookSpineColor(b);
+      const light = isLightHex(bg);
+      const { width, height } = getSpineDimensions(b);
 
-        const spine = document.createElement('button');
-        spine.type = 'button';
-        spine.className = 'book-spine'
-          + (light ? ' light' : ' dark')
-          + (b.status === 'reading' ? ' reading' : '')
-          + (b.readCount > 0 ? ' read' : '');
-        spine.style.width = `${width}px`;
-        spine.style.height = `${height}px`;
-        spine.style.backgroundColor = bg;
-        spine.title = `${b.title}${b.author ? ' — ' + b.author : ''}`;
+      const spine = document.createElement('button');
+      spine.type = 'button';
+      spine.dataset.bookId = b.id;
+      spine.className = 'book-spine'
+        + (light ? ' light' : ' dark')
+        + (b.status === 'reading' ? ' reading' : '')
+        + (b.readCount > 0 ? ' read' : '');
+      spine.style.width = `${width}px`;
+      spine.style.height = `${height}px`;
+      spine.style.backgroundColor = bg;
+      spine.title = `${b.title}${b.author ? ' — ' + b.author : ''}`;
 
-        const txt = document.createElement('span');
-        txt.className = 'spine-title';
-        txt.textContent = b.title;
-        spine.appendChild(txt);
+      const txt = document.createElement('span');
+      txt.className = 'spine-title';
+      txt.textContent = b.title;
+      spine.appendChild(txt);
 
-        if (b.status === 'reading') {
-          const ribbon = document.createElement('span');
-          ribbon.className = 'spine-ribbon';
-          spine.appendChild(ribbon);
-        } else if (b.readCount > 0) {
-          const mark = document.createElement('span');
-          mark.className = 'spine-read-dot';
-          spine.appendChild(mark);
-        }
+      if (b.spinePhotoId) {
+        loadSpinePhotoInto(spine, b.spinePhotoId, photoApi);
+      }
 
-        spine.onclick = () => openBookDetailModal(data, b, {
+      if (b.status === 'reading') {
+        const ribbon = document.createElement('span');
+        ribbon.className = 'spine-ribbon';
+        spine.appendChild(ribbon);
+      } else if (b.readCount > 0) {
+        const mark = document.createElement('span');
+        mark.className = 'spine-read-dot';
+        spine.appendChild(mark);
+      }
+
+      attachSpineDrag(
+        spine,
+        b,
+        canDrag,
+        data,
+        caseEl,
+        () => onSave(true, true),
+        () => openBookDetailModal(data, b, {
           onSave: (rerender) => onSave(rerender, true),
-          onStartReading
-        });
-        row.appendChild(spine);
-      });
-    }
+          onStartReading,
+          photoApi
+        })
+      );
+      row.appendChild(spine);
+    });
 
     const plank = document.createElement('div');
     plank.className = 'shelf-plank';
 
-    shelfUnit.append(sHead, row, plank);
+    shelfUnit.append(row, plank);
     caseEl.appendChild(shelfUnit);
   });
 
-  if (shelfGroupBy === 'custom') {
-    const addShelfBtn = document.createElement('button');
-    addShelfBtn.className = 'btn mini';
-    addShelfBtn.style.marginTop = '10px';
-    addShelfBtn.textContent = '+ Nova prateleira';
-    addShelfBtn.onclick = () => {
-      const n = prompt('Nome da nova prateleira:', `Prateleira ${data.shelves.length + 1}`);
-      if (!n || !n.trim()) return;
-      if (!data.shelves.includes(n.trim())) {
-        data.shelves.push(n.trim());
-        onSave(true, true);
-      }
-    };
-    caseEl.appendChild(addShelfBtn);
+  if (canDrag) {
+    const hint = document.createElement('div');
+    hint.className = 'shelf-drag-hint';
+    hint.textContent = 'Toque no livro para abrir · Segure e arraste para mudar de lugar';
+    caseEl.appendChild(hint);
   }
 
   wrap.appendChild(caseEl);
   return wrap;
 }
 
-export function renderLivros(container, rawData, onSave, onReadToday) {
+export function renderLivros(container, rawData, onSave, onReadToday, photoApi) {
   const data = normalizeLivrosData(rawData);
   const today = todayIso();
   const curYear = new Date().getFullYear();
@@ -1193,7 +1668,7 @@ export function renderLivros(container, rawData, onSave, onReadToday) {
 
   const save = (rerender = true, persist = true) => {
     if (persist) onSave(data);
-    if (rerender) renderLivros(container, data, onSave, onReadToday);
+    if (rerender) renderLivros(container, data, onSave, onReadToday, photoApi);
   };
 
   const readingCount = data.books.filter((b) => b.status === 'reading').length;
@@ -1202,41 +1677,48 @@ export function renderLivros(container, rawData, onSave, onReadToday) {
 
   const top = document.createElement('div');
   top.className = 'mod-top';
-  top.innerHTML = `<div><h1>📚 Livros</h1><div class="sub">${libraryCount} na estante · ${readingCount} lendo agora · ${wishCount} na lista de compras</div></div>`;
+  const topLeft = document.createElement('div');
+  const h1 = document.createElement('h1');
+  h1.className = 'ico-text';
+  h1.append(icoEl('books', 22), document.createTextNode('Livros'));
+  const sub = document.createElement('div');
+  sub.className = 'sub';
+  sub.textContent = `${libraryCount} na estante · ${readingCount} lendo agora · ${wishCount} na lista`;
+  topLeft.append(h1, sub);
 
   const topBtns = document.createElement('div');
   topBtns.style.cssText = 'display:flex; gap:6px; flex-wrap:wrap;';
   const addBtn = document.createElement('button');
   addBtn.className = 'btn primary';
-  addBtn.textContent = '+ Novo Livro';
+  addBtn.innerHTML = `${ico('plus', 14)} Novo Livro`;
   addBtn.onclick = () => openBookModal(
     data,
-    { defaultStatus: activeTab === 'wishlist' ? 'wishlist' : activeTab === 'reading' ? 'reading' : 'library', addToRoadmap: activeTab === 'roadmap' },
+    { defaultStatus: activeTab === 'wishlist' ? 'wishlist' : activeTab === 'reading' ? 'reading' : 'library', addToRoadmap: activeTab === 'roadmap', photoApi },
     () => save(true)
   );
 
   const impBtn = document.createElement('button');
   impBtn.className = 'btn';
-  impBtn.textContent = '📋 Importar';
+  impBtn.innerHTML = `${ico('upload', 14)} Importar`;
   impBtn.onclick = () => openBatchImportModal(data, () => save(true));
 
   topBtns.append(addBtn, impBtn);
-  top.appendChild(topBtns);
+  top.append(topLeft, topBtns);
   container.appendChild(top);
 
   const tabs = document.createElement('div');
   tabs.className = 'tabs';
   [
-    ['reading', `📖 Lendo (${readingCount})`],
-    ['roadmap', `🛣️ Roteiro (${data.roadmap.length})`],
-    ['library', `🏛️ Biblioteca (${libraryCount})`],
-    ['wishlist', `🛒 Quero ter (${wishCount})`],
-    ['stats', '📊 Resumo']
-  ].forEach(([k, lbl]) => {
+    ['reading', 'book-open', `Lendo (${readingCount})`],
+    ['roadmap', 'route', `Roteiro (${data.roadmap.length})`],
+    ['library', 'books', `Biblioteca (${libraryCount})`],
+    ['wishlist', 'bag', `Quero ter (${wishCount})`],
+    ['stats', 'chart', 'Resumo']
+  ].forEach(([k, ic, lbl]) => {
     const b = document.createElement('button');
-    b.className = 'tab' + (activeTab === k ? ' active' : '');
-    b.textContent = lbl;
-    b.onclick = () => { activeTab = k; renderLivros(container, data, onSave, onReadToday); };
+    b.className = 'tab ico-text' + (activeTab === k ? ' active' : '');
+    b.innerHTML = `${ico(ic, 13)} ${lbl}`;
+    b.onclick = () => { activeTab = k; renderLivros(container, data, onSave, onReadToday, photoApi); };
     tabs.appendChild(b);
   });
   container.appendChild(tabs);
@@ -1249,25 +1731,29 @@ export function renderLivros(container, rawData, onSave, onReadToday) {
       sug.className = 'checkin-box';
       const r = document.createElement('div');
       r.className = 'checkin-row';
-      r.innerHTML = `<span>🛣️ Próximo no seu Roteiro: <b>${nextBk.title}</b></span>`;
+      const sp = document.createElement('span');
+      sp.className = 'ico-text';
+      const bEl = document.createElement('b');
+      bEl.textContent = nextBk.title;
+      sp.append(icoEl('route', 14), document.createTextNode('Próximo no seu Roteiro: '), bEl);
       const btns = document.createElement('div');
       btns.className = 'checkin-btns';
       if (nextBk.status === 'library') {
         const go = document.createElement('button');
-        go.className = 'btn mini primary'; go.textContent = '📖 Começar agora';
+        go.className = 'btn mini primary'; go.innerHTML = `${ico('book-open', 12)} Começar agora`;
         go.onclick = () => { nextBk.status = 'reading'; suggestNextBookId = null; save(true); };
         btns.appendChild(go);
       } else if (nextBk.status === 'wishlist') {
         const go = document.createElement('button');
-        go.className = 'btn mini primary'; go.textContent = '✓ Comprei & Começar';
+        go.className = 'btn mini primary'; go.innerHTML = `${ico('check', 12)} Comprei & Começar`;
         go.onclick = () => { nextBk.status = 'reading'; suggestNextBookId = null; save(true); };
         btns.appendChild(go);
       }
       const dis = document.createElement('button');
-      dis.className = 'btn mini'; dis.textContent = '✕';
-      dis.onclick = () => { suggestNextBookId = null; renderLivros(container, data, onSave, onReadToday); };
+      dis.className = 'btn mini'; dis.innerHTML = ico('x', 12);
+      dis.onclick = () => { suggestNextBookId = null; renderLivros(container, data, onSave, onReadToday, photoApi); };
       btns.appendChild(dis);
-      r.appendChild(btns);
+      r.append(sp, btns);
       sug.appendChild(r);
       container.appendChild(sug);
     }
@@ -1279,14 +1765,14 @@ export function renderLivros(container, rawData, onSave, onReadToday) {
     if (!reading.length) {
       const box = document.createElement('div');
       box.className = 'soon-box';
-      box.innerHTML = '<div class="sub">Você não marcou nenhum livro em leitura no momento. Adicione um novo, escolha na Estante ou no seu Roteiro!</div>';
+      box.innerHTML = '<div class="sub">Você não marcou nenhum livro em leitura no momento. Adicione um novo, escolha na Estante ou no seu Roteiro.</div>';
       container.appendChild(box);
       return;
     }
 
     const sortRow = document.createElement('div');
     sortRow.style.cssText = 'display:flex; justify-content:flex-end; margin-bottom:10px;';
-    sortRow.appendChild(makeSortSelect(() => renderLivros(container, data, onSave, onReadToday)));
+    sortRow.appendChild(makeSortSelect(() => renderLivros(container, data, onSave, onReadToday, photoApi)));
     container.appendChild(sortRow);
 
     const grid = document.createElement('div');
@@ -1343,7 +1829,7 @@ export function renderLivros(container, rawData, onSave, onReadToday) {
       pgRow.className = 'book-pg-row';
       const pgLbl = document.createElement('span');
       pgLbl.className = 'sub';
-      pgLbl.textContent = b.totalPages > 0 ? 'Página atual:' : 'Página/progresso (opcional):';
+      pgLbl.textContent = b.totalPages > 0 ? 'Página atual:' : 'Página/progresso:';
       const inPg = document.createElement('input');
       inPg.type = 'number'; inPg.min = '0'; inPg.className = 'inp';
       inPg.style.width = '90px';
@@ -1372,7 +1858,7 @@ export function renderLivros(container, rawData, onSave, onReadToday) {
 
       const btnReadToday = document.createElement('button');
       btnReadToday.className = 'btn mini' + (readToday ? ' on' : '');
-      btnReadToday.textContent = readToday ? '✓ Lido hoje' : '✓ Li hoje';
+      btnReadToday.innerHTML = `${ico('check', 12)} ${readToday ? 'Lido hoje' : 'Li hoje'}`;
       btnReadToday.onclick = () => {
         b.lastReadDate = today;
         if (onReadToday) onReadToday();
@@ -1381,7 +1867,7 @@ export function renderLivros(container, rawData, onSave, onReadToday) {
 
       const btnFinish = document.createElement('button');
       btnFinish.className = 'btn mini primary';
-      btnFinish.textContent = '🎉 Concluir livro';
+      btnFinish.innerHTML = `${ico('award', 12)} Concluir livro`;
       btnFinish.onclick = () => {
         if (b.totalPages > 0 && (b.currentPage || 0) < b.totalPages) {
           data.pageLogs[today] = (data.pageLogs[today] || 0) + (b.totalPages - (b.currentPage || 0));
@@ -1415,13 +1901,13 @@ export function renderLivros(container, rawData, onSave, onReadToday) {
       const btnEdit = document.createElement('button');
       btnEdit.className = 'btn mini';
       btnEdit.textContent = 'Editar';
-      btnEdit.onclick = () => openBookModal(data, { book: b }, () => save(true));
+      btnEdit.onclick = () => openBookModal(data, { book: b, photoApi }, () => save(true));
 
       foot.append(btnReadToday, btnFinish, btnPause, btnEdit);
       if (sortMode === 'manual') {
-        const up = document.createElement('button'); up.className = 'btn mini'; up.textContent = '↑';
+        const up = document.createElement('button'); up.className = 'btn mini'; up.innerHTML = ico('arrow-up', 12);
         up.onclick = () => { moveBookInArray(data, b.id, -1); save(true); };
-        const dn = document.createElement('button'); dn.className = 'btn mini'; dn.textContent = '↓';
+        const dn = document.createElement('button'); dn.className = 'btn mini'; dn.innerHTML = ico('arrow-down', 12);
         dn.onclick = () => { moveBookInArray(data, b.id, 1); save(true); };
         foot.append(up, dn);
       }
@@ -1441,13 +1927,13 @@ export function renderLivros(container, rawData, onSave, onReadToday) {
     rmBtns.style.cssText = 'display:flex; gap:8px; flex-wrap:wrap;';
     const pickBtn = document.createElement('button');
     pickBtn.className = 'btn primary';
-    pickBtn.textContent = '+ Escolher da Biblioteca / Desejos';
+    pickBtn.innerHTML = `${ico('plus', 13)} Escolher da Biblioteca / Desejos`;
     pickBtn.onclick = () => openPickRoadmapModal(data, () => save(true));
 
     const newRmBtn = document.createElement('button');
     newRmBtn.className = 'btn';
-    newRmBtn.textContent = '+ Criar livro direto aqui';
-    newRmBtn.onclick = () => openBookModal(data, { defaultStatus: 'wishlist', addToRoadmap: true }, () => save(true));
+    newRmBtn.innerHTML = `${ico('plus', 13)} Criar livro direto aqui`;
+    newRmBtn.onclick = () => openBookModal(data, { defaultStatus: 'wishlist', addToRoadmap: true, photoApi }, () => save(true));
 
     rmBtns.append(pickBtn, newRmBtn);
     rmHead.appendChild(rmBtns);
@@ -1456,7 +1942,7 @@ export function renderLivros(container, rawData, onSave, onReadToday) {
     if (!data.roadmap.length) {
       const emp = document.createElement('div');
       emp.className = 'soon-box';
-      emp.innerHTML = '<div class="sub">Seu roteiro ainda está vazio. Adicione livros na ordem que deseja ler!</div>';
+      emp.innerHTML = '<div class="sub">Seu roteiro ainda está vazio. Adicione livros na ordem que deseja ler.</div>';
       container.appendChild(emp);
       return;
     }
@@ -1478,10 +1964,10 @@ export function renderLivros(container, rawData, onSave, onReadToday) {
       const stBadge = document.createElement('span');
       stBadge.className = 'badge type';
       stBadge.textContent = b.status === 'reading'
-        ? '📖 Lendo agora'
+        ? 'Lendo agora'
         : b.status === 'wishlist'
-          ? '🛒 Falta comprar'
-          : (b.readCount > 0 ? `✓ Lido ${b.readCount}x` : '🏛️ Na estante');
+          ? 'Falta comprar'
+          : (b.readCount > 0 ? `Lido ${b.readCount}x` : 'Na estante');
       bRow.appendChild(stBadge);
 
       (b.themes || []).forEach((t) => {
@@ -1504,13 +1990,13 @@ export function renderLivros(container, rawData, onSave, onReadToday) {
       foot.className = 'card-foot';
 
       const up = document.createElement('button');
-      up.className = 'btn mini'; up.textContent = '↑'; up.disabled = idx === 0;
+      up.className = 'btn mini'; up.innerHTML = ico('arrow-up', 12); up.disabled = idx === 0;
       up.onclick = () => {
         [data.roadmap[idx], data.roadmap[idx - 1]] = [data.roadmap[idx - 1], data.roadmap[idx]];
         save(true);
       };
       const dn = document.createElement('button');
-      dn.className = 'btn mini'; dn.textContent = '↓'; dn.disabled = idx === data.roadmap.length - 1;
+      dn.className = 'btn mini'; dn.innerHTML = ico('arrow-down', 12); dn.disabled = idx === data.roadmap.length - 1;
       dn.onclick = () => {
         [data.roadmap[idx], data.roadmap[idx + 1]] = [data.roadmap[idx + 1], data.roadmap[idx]];
         save(true);
@@ -1520,13 +2006,13 @@ export function renderLivros(container, rawData, onSave, onReadToday) {
       if (b.status === 'wishlist') {
         const buyBtn = document.createElement('button');
         buyBtn.className = 'btn mini primary';
-        buyBtn.textContent = '✓ Comprei';
+        buyBtn.innerHTML = `${ico('check', 12)} Comprei`;
         buyBtn.onclick = () => { b.status = 'library'; save(true); };
         foot.appendChild(buyBtn);
       } else if (b.status === 'library') {
         const stBtn = document.createElement('button');
         stBtn.className = 'btn mini primary';
-        stBtn.textContent = '📖 Começar a ler';
+        stBtn.innerHTML = `${ico('book-open', 12)} Começar a ler`;
         stBtn.onclick = () => { b.status = 'reading'; activeTab = 'reading'; save(true); };
         foot.appendChild(stBtn);
       }
@@ -1546,11 +2032,10 @@ export function renderLivros(container, rawData, onSave, onReadToday) {
     return;
   }
 
-  // ============ ABA 3: MINHA BIBLIOTECA (ESTANTE VIRTUAL + LISTA) ============
+  // ============ ABA 3: MINHA BIBLIOTECA (ESTANTE V2 + LISTA) ============
   if (activeTab === 'library') {
     const owned = data.books.filter((b) => b.status === 'library' || b.status === 'reading');
 
-    // Toggle Estante | Lista + Busca
     const searchRow = document.createElement('div');
     searchRow.className = 'lib-search-row';
 
@@ -1560,13 +2045,13 @@ export function renderLivros(container, rawData, onSave, onReadToday) {
       const b = document.createElement('button');
       b.className = 'tab' + (libViewMode === m ? ' active' : '');
       b.textContent = lbl;
-      b.onclick = () => { libViewMode = m; renderLivros(container, data, onSave, onReadToday); };
+      b.onclick = () => { libViewMode = m; renderLivros(container, data, onSave, onReadToday, photoApi); };
       modeSwitch.appendChild(b);
     });
 
     const inSearch = document.createElement('input');
     inSearch.className = 'inp';
-    inSearch.placeholder = '🔍 Buscar por título ou autor...';
+    inSearch.placeholder = 'Buscar por título ou autor...';
     inSearch.value = searchText;
 
     searchRow.append(modeSwitch, inSearch);
@@ -1584,8 +2069,8 @@ export function renderLivros(container, rawData, onSave, onReadToday) {
         if (libYearFilter === String(y)) o.selected = true;
         selYear.appendChild(o);
       });
-      selYear.onchange = () => { libYearFilter = selYear.value; renderLivros(container, data, onSave, onReadToday); };
-      searchRow.append(selYear, makeSortSelect(() => renderLivros(container, data, onSave, onReadToday)));
+      selYear.onchange = () => { libYearFilter = selYear.value; renderLivros(container, data, onSave, onReadToday, photoApi); };
+      searchRow.append(selYear, makeSortSelect(() => renderLivros(container, data, onSave, onReadToday, photoApi)));
     }
     container.appendChild(searchRow);
 
@@ -1596,7 +2081,7 @@ export function renderLivros(container, rawData, onSave, onReadToday) {
       const b = document.createElement('button');
       b.className = 'tab' + (libStatusFilter === k ? ' active' : '');
       b.textContent = lbl;
-      b.onclick = () => { libStatusFilter = k; renderLivros(container, data, onSave, onReadToday); };
+      b.onclick = () => { libStatusFilter = k; activeBookcaseIdx = 0; renderLivros(container, data, onSave, onReadToday, photoApi); };
       stTabs.appendChild(b);
     });
     container.appendChild(stTabs);
@@ -1607,7 +2092,7 @@ export function renderLivros(container, rawData, onSave, onReadToday) {
       const b = document.createElement('button');
       b.className = 'tab' + (libThemeFilter === k ? ' active' : '');
       b.textContent = lbl;
-      b.onclick = () => { libThemeFilter = k; renderLivros(container, data, onSave, onReadToday); };
+      b.onclick = () => { libThemeFilter = k; activeBookcaseIdx = 0; renderLivros(container, data, onSave, onReadToday, photoApi); };
       thTabs.appendChild(b);
     });
     container.appendChild(thTabs);
@@ -1637,9 +2122,11 @@ export function renderLivros(container, rawData, onSave, onReadToday) {
       }
 
       if (libViewMode === 'shelf') {
-        listWrap.appendChild(buildVirtualShelf(data, filtered, {
+        const w = listWrap.clientWidth || container.clientWidth || Math.min(window.innerWidth - 32, 1188);
+        listWrap.appendChild(buildVirtualShelf(data, filtered, w, {
           onSave: (rerender, persist) => save(rerender, persist),
-          onStartReading: () => { activeTab = 'reading'; save(true); }
+          onStartReading: () => { activeTab = 'reading'; save(true); },
+          photoApi
         }));
         return;
       }
@@ -1679,15 +2166,15 @@ export function renderLivros(container, rawData, onSave, onReadToday) {
         }
 
         const stLine = document.createElement('div');
-        stLine.className = 'book-status-line';
+        stLine.className = 'book-status-line ico-text';
         if (b.status === 'reading') {
-          stLine.textContent = '📖 Lendo agora';
+          stLine.append(icoEl('book-open', 13), document.createTextNode('Lendo agora'));
         } else if (b.readCount > 0) {
           const yrs = b.readYears?.length ? ` (${b.readYears.join(', ')})` : '';
-          stLine.textContent = `✓ Lido ${b.readCount}x${yrs}`;
+          stLine.append(icoEl('check', 13), document.createTextNode(`Lido ${b.readCount}x${yrs}`));
           stLine.classList.add('read');
         } else {
-          stLine.textContent = '📚 Na estante (não lido)';
+          stLine.textContent = 'Na estante (não lido)';
         }
 
         headInfo.append(bRow, titleDiv, stLine);
@@ -1699,7 +2186,7 @@ export function renderLivros(container, rawData, onSave, onReadToday) {
         if (b.status !== 'reading') {
           const startBtn = document.createElement('button');
           startBtn.className = 'btn mini primary';
-          startBtn.textContent = b.readCount > 0 ? '🔁 Reler' : '📖 Começar a ler';
+          startBtn.innerHTML = b.readCount > 0 ? `${ico('repeat', 12)} Reler` : `${ico('book-open', 12)} Começar a ler`;
           startBtn.onclick = () => {
             b.status = 'reading';
             activeTab = 'reading';
@@ -1711,7 +2198,7 @@ export function renderLivros(container, rawData, onSave, onReadToday) {
         if (!data.roadmap.includes(b.id)) {
           const rmBtn = document.createElement('button');
           rmBtn.className = 'btn mini';
-          rmBtn.textContent = '+ Roteiro';
+          rmBtn.innerHTML = `${ico('plus', 12)} Roteiro`;
           rmBtn.onclick = () => { data.roadmap.push(b.id); save(true); };
           foot.appendChild(rmBtn);
         }
@@ -1719,13 +2206,13 @@ export function renderLivros(container, rawData, onSave, onReadToday) {
         const edBtn = document.createElement('button');
         edBtn.className = 'btn mini';
         edBtn.textContent = 'Editar';
-        edBtn.onclick = () => openBookModal(data, { book: b }, () => save(true));
+        edBtn.onclick = () => openBookModal(data, { book: b, photoApi }, () => save(true));
         foot.appendChild(edBtn);
 
         if (sortMode === 'manual') {
-          const up = document.createElement('button'); up.className = 'btn mini'; up.textContent = '↑';
+          const up = document.createElement('button'); up.className = 'btn mini'; up.innerHTML = ico('arrow-up', 12);
           up.onclick = () => { moveBookInArray(data, b.id, -1); save(true); };
-          const dn = document.createElement('button'); dn.className = 'btn mini'; dn.textContent = '↓';
+          const dn = document.createElement('button'); dn.className = 'btn mini'; dn.innerHTML = ico('arrow-down', 12);
           dn.onclick = () => { moveBookInArray(data, b.id, 1); save(true); };
           foot.append(up, dn);
         }
@@ -1736,7 +2223,7 @@ export function renderLivros(container, rawData, onSave, onReadToday) {
       listWrap.appendChild(grid);
     };
 
-    inSearch.oninput = () => { searchText = inSearch.value; renderOwnedView(); };
+    inSearch.oninput = () => { searchText = inSearch.value; activeBookcaseIdx = 0; renderOwnedView(); };
     renderOwnedView();
     return;
   }
@@ -1749,9 +2236,9 @@ export function renderLivros(container, rawData, onSave, onReadToday) {
     ctrlRow.className = 'lib-search-row';
     const inSearch = document.createElement('input');
     inSearch.className = 'inp';
-    inSearch.placeholder = '🔍 Buscar na lista de compras...';
+    inSearch.placeholder = 'Buscar na lista de compras...';
     inSearch.value = searchText;
-    ctrlRow.append(inSearch, makeSortSelect(() => renderLivros(container, data, onSave, onReadToday)));
+    ctrlRow.append(inSearch, makeSortSelect(() => renderLivros(container, data, onSave, onReadToday, photoApi)));
     container.appendChild(ctrlRow);
 
     const thTabs = document.createElement('div');
@@ -1760,7 +2247,7 @@ export function renderLivros(container, rawData, onSave, onReadToday) {
       const b = document.createElement('button');
       b.className = 'tab' + (wishThemeFilter === k ? ' active' : '');
       b.textContent = lbl;
-      b.onclick = () => { wishThemeFilter = k; renderLivros(container, data, onSave, onReadToday); };
+      b.onclick = () => { wishThemeFilter = k; renderLivros(container, data, onSave, onReadToday, photoApi); };
       thTabs.appendChild(b);
     });
     container.appendChild(thTabs);
@@ -1825,13 +2312,13 @@ export function renderLivros(container, rawData, onSave, onReadToday) {
         foot.className = 'card-foot';
         const boughtBtn = document.createElement('button');
         boughtBtn.className = 'btn mini primary';
-        boughtBtn.textContent = '✓ Comprei (mover p/ Estante)';
+        boughtBtn.innerHTML = `${ico('check', 12)} Comprei`;
         boughtBtn.onclick = () => { b.status = 'library'; save(true); };
 
         if (!data.roadmap.includes(b.id)) {
           const rmBtn = document.createElement('button');
           rmBtn.className = 'btn mini';
-          rmBtn.textContent = '+ Roteiro';
+          rmBtn.innerHTML = `${ico('plus', 12)} Roteiro`;
           rmBtn.onclick = () => { data.roadmap.push(b.id); save(true); };
           foot.appendChild(rmBtn);
         }
@@ -1839,13 +2326,13 @@ export function renderLivros(container, rawData, onSave, onReadToday) {
         const edBtn = document.createElement('button');
         edBtn.className = 'btn mini';
         edBtn.textContent = 'Editar';
-        edBtn.onclick = () => openBookModal(data, { book: b }, () => save(true));
+        edBtn.onclick = () => openBookModal(data, { book: b, photoApi }, () => save(true));
 
         foot.append(boughtBtn, edBtn);
         if (sortMode === 'manual') {
-          const up = document.createElement('button'); up.className = 'btn mini'; up.textContent = '↑';
+          const up = document.createElement('button'); up.className = 'btn mini'; up.innerHTML = ico('arrow-up', 12);
           up.onclick = () => { moveBookInArray(data, b.id, -1); save(true); };
-          const dn = document.createElement('button'); dn.className = 'btn mini'; dn.textContent = '↓';
+          const dn = document.createElement('button'); dn.className = 'btn mini'; dn.innerHTML = ico('arrow-down', 12);
           dn.onclick = () => { moveBookInArray(data, b.id, 1); save(true); };
           foot.append(up, dn);
         }
@@ -1914,7 +2401,7 @@ export function renderLivros(container, rawData, onSave, onReadToday) {
   } else {
     const setGoalBtn = document.createElement('button');
     setGoalBtn.className = 'btn';
-    setGoalBtn.textContent = `🎯 Definir meta de livros para ${curYear} (opcional)`;
+    setGoalBtn.innerHTML = `${ico('target', 14)} Definir meta de livros para ${curYear}`;
     setGoalBtn.onclick = () => {
       const v = prompt(`Quantos livros quer ler em ${curYear}?`, '12');
       if (v === null) return;
@@ -1933,7 +2420,7 @@ export function renderLivros(container, rawData, onSave, onReadToday) {
   const thSub = document.createElement('div');
   thSub.className = 'sub';
   thSub.style.marginBottom = '12px';
-  thSub.textContent = 'Um livro com mais de um tema aparece em cada tema correspondente. Toque em um tema para filtrar na Biblioteca.';
+  thSub.textContent = 'Toque em um tema para filtrar na Biblioteca.';
   thBox.append(thTitle, thSub);
 
   const themeRows = data.themes.map((th) => {
@@ -1957,7 +2444,8 @@ export function renderLivros(container, rawData, onSave, onReadToday) {
       libThemeFilter = r.th;
       libStatusFilter = 'all';
       activeTab = 'library';
-      renderLivros(container, data, onSave, onReadToday);
+      activeBookcaseIdx = 0;
+      renderLivros(container, data, onSave, onReadToday, photoApi);
     };
     thBox.appendChild(btn);
   });
@@ -1967,7 +2455,7 @@ export function renderLivros(container, rawData, onSave, onReadToday) {
   bkBox.className = 'bib-panel';
   const expBtn = document.createElement('button');
   expBtn.className = 'btn';
-  expBtn.textContent = '💾 Exportar Backup JSON dos Livros';
+  expBtn.innerHTML = `${ico('download', 14)} Exportar Backup JSON dos Livros`;
   expBtn.onclick = () => {
     const blob = new Blob([JSON.stringify(data, null, 2)], { type: 'application/json' });
     const url = URL.createObjectURL(blob);
