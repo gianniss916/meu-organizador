@@ -44,6 +44,23 @@ h1, h2, h3, .brand, .book-title, .hab-title, .tl-name, .pomo-clock {
 .hidden { display: none !important; }
 .sub { color: var(--muted); font-size: 13px; font-weight: 500; }
 
+/* Ícones minimalistas monocromáticos */
+.ui-ico {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  flex-shrink: 0;
+  line-height: 1;
+}
+.ui-ico svg { display: block; }
+.ui-ico.ico-done { color: var(--done); }
+.ui-ico.ico-muted { color: var(--muted); }
+.ico-text {
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+}
+
 /* Auth */
 .auth-wrap { min-height: 100dvh; display: grid; place-items: center; padding: 20px; }
 .auth-card {
@@ -225,6 +242,7 @@ h1, h2, h3, .brand, .book-title, .hab-title, .tl-name, .pomo-clock {
   font: inherit; font-size: 12.5px; font-weight: 700; padding: 6px 13px;
   border-radius: 999px; border: 1px solid var(--border);
   background: var(--card); color: var(--muted); cursor: pointer;
+  display: inline-flex; align-items: center; gap: 5px;
 }
 .tab.active { background: var(--sail); color: var(--sail-ink); border-color: var(--sail); }
 
@@ -452,7 +470,7 @@ h1, h2, h3, .brand, .book-title, .hab-title, .tl-name, .pomo-clock {
 .tl-timed-task.past { opacity: .45; }
 .tl-hab-check { width: 19px; height: 19px; accent-color: var(--done); cursor: pointer; flex-shrink: 0; }
 
-/* Linha do dia — Mobile simplificado com linha pontilhada vertical */
+/* Linha do dia — Mobile simplificado com bolinha centralizada no texto */
 @media (max-width: 879px) {
   .tl-row {
     grid-template-columns: 22px 1fr;
@@ -468,6 +486,10 @@ h1, h2, h3, .brand, .book-title, .hab-title, .tl-name, .pomo-clock {
     align-items: center;
     padding-top: 14px;
   }
+  .tl-row.past .tl-rail { padding-top: 10px; }
+  .tl-row.is-now .tl-rail { padding-top: 16px; }
+  .tl-row.is-free .tl-rail { padding-top: 11px; }
+
   .tl-dot {
     width: 10px;
     height: 10px;
@@ -714,7 +736,7 @@ h1, h2, h3, .brand, .book-title, .hab-title, .tl-name, .pomo-clock {
   .mobile-only { display: none; }
 }
 
-/* ===== ESTANTE VIRTUAL (LIVROS) ===== */
+/* ===== ESTANTE VIRTUAL V2 (ESTANTES FIXAS DE 3 PRATELEIRAS + DRAG + LOMBADA REAL) ===== */
 .view-switch {
   display: inline-flex;
   gap: 4px;
@@ -739,14 +761,60 @@ h1, h2, h3, .brand, .book-title, .hab-title, .tl-name, .pomo-clock {
   gap: 8px;
   flex-wrap: wrap;
   align-items: center;
-  margin-bottom: 14px;
+  margin-bottom: 12px;
+}
+
+.bookcase-nav {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 10px;
+  margin-bottom: 10px;
+  padding: 6px 10px;
+  border-radius: 999px;
+  background: var(--card);
+  border: 1px solid var(--border);
+}
+.bookcase-nav-center {
+  display: flex;
+  flex-direction: column;
+  align-items: center;
+  gap: 4px;
+}
+.bookcase-nav-title {
+  font-size: 12.5px;
+  font-weight: 700;
+  color: var(--ink);
+}
+.bookcase-dots {
+  display: flex;
+  gap: 6px;
+}
+.bookcase-dot {
+  width: 7px;
+  height: 7px;
+  border-radius: 999px;
+  border: none;
+  background: rgba(237, 230, 216, 0.22);
+  cursor: pointer;
+  padding: 0;
+  transition: width .18s ease, background .18s ease;
+}
+.bookcase-dot.active {
+  width: 18px;
+  background: var(--sail);
 }
 
 .bookcase {
   border-radius: 22px;
-  padding: 16px 14px 18px;
+  padding: 16px 14px 16px;
   border: 1px solid var(--border);
   background: #0b0a0a;
+}
+.bookcase.is-reordering {
+  touch-action: none;
+  user-select: none;
+  -webkit-user-select: none;
 }
 .bookshelf-stage.theme-wood .bookcase {
   background-color: #16110e;
@@ -772,7 +840,7 @@ h1, h2, h3, .brand, .book-title, .hab-title, .tl-name, .pomo-clock {
 }
 
 .shelf-unit {
-  margin-bottom: 22px;
+  margin-bottom: 18px;
 }
 .shelf-unit:last-of-type {
   margin-bottom: 4px;
@@ -782,11 +850,11 @@ h1, h2, h3, .brand, .book-title, .hab-title, .tl-name, .pomo-clock {
   justify-content: space-between;
   align-items: center;
   gap: 8px;
-  margin-bottom: 6px;
-  padding: 0 4px;
+  margin-bottom: 4px;
+  padding: 0 6px;
 }
 .shelf-label {
-  font-size: 11.5px;
+  font-size: 11px;
   font-weight: 800;
   text-transform: uppercase;
   letter-spacing: 0.06em;
@@ -797,19 +865,12 @@ h1, h2, h3, .brand, .book-title, .hab-title, .tl-name, .pomo-clock {
   display: flex;
   align-items: flex-end;
   gap: 3px;
-  overflow-x: auto;
-  padding: 14px 10px 0;
-  min-height: 196px;
-  scrollbar-width: thin;
-  -webkit-overflow-scrolling: touch;
+  padding: 12px 8px 0;
+  min-height: 192px;
 }
-.shelf-empty {
-  width: 100%;
-  text-align: center;
-  font-size: 12.5px;
-  color: var(--muted);
-  padding: 40px 10px;
-  opacity: 0.7;
+.shelf-row.fixed-row {
+  overflow: hidden;
+  flex-wrap: nowrap;
 }
 
 .book-spine {
@@ -824,6 +885,9 @@ h1, h2, h3, .brand, .book-title, .hab-title, .tl-name, .pomo-clock {
   justify-content: center;
   overflow: hidden;
   font-family: inherit;
+  user-select: none;
+  -webkit-user-select: none;
+  -webkit-touch-callout: none;
   background-image: linear-gradient(
     90deg,
     rgba(255, 255, 255, 0.16) 0%,
@@ -834,11 +898,11 @@ h1, h2, h3, .brand, .book-title, .hab-title, .tl-name, .pomo-clock {
   box-shadow:
     inset 0 2px 2px rgba(255, 255, 255, 0.14),
     2px 0 6px rgba(0, 0, 0, 0.45);
-  transition: transform 0.18s ease, box-shadow 0.18s ease;
+  transition: transform 0.18s ease, box-shadow 0.18s ease, opacity 0.18s ease;
 }
 .book-spine:hover,
 .book-spine:focus-visible {
-  transform: translateY(-8px);
+  transform: translateY(-7px);
   box-shadow:
     inset 0 2px 2px rgba(255, 255, 255, 0.2),
     0 10px 20px rgba(0, 0, 0, 0.65);
@@ -851,6 +915,56 @@ h1, h2, h3, .brand, .book-title, .hab-title, .tl-name, .pomo-clock {
   box-shadow:
     inset 0 2px 2px rgba(255, 255, 255, 0.45),
     2px 0 6px rgba(0, 0, 0, 0.35);
+}
+
+/* Lombada com foto real do livro */
+.book-spine.has-photo {
+  padding: 0;
+  background-image: none;
+}
+.book-spine.has-photo .spine-title {
+  opacity: 0;
+}
+.spine-photo-img {
+  position: absolute;
+  inset: 0;
+  width: 100%;
+  height: 100%;
+  object-fit: cover;
+  pointer-events: none;
+}
+.book-spine.has-photo::after {
+  content: '';
+  position: absolute;
+  inset: 0;
+  pointer-events: none;
+  background: linear-gradient(
+    90deg,
+    rgba(255, 255, 255, 0.14) 0%,
+    transparent 16%,
+    transparent 80%,
+    rgba(0, 0, 0, 0.32) 100%
+  );
+}
+
+/* Arrastar livro ao segurar */
+.book-spine.is-dragging {
+  opacity: 0.25;
+  transform: none;
+}
+.spine-drag-ghost {
+  position: fixed;
+  z-index: 90;
+  pointer-events: none;
+  transform: scale(1.08) rotate(-2deg);
+  box-shadow: 0 20px 38px rgba(0, 0, 0, 0.85);
+  opacity: 0.96;
+}
+.book-spine.drop-before {
+  box-shadow: -3px 0 0 var(--sail), 2px 0 6px rgba(0, 0, 0, 0.45);
+}
+.book-spine.drop-after {
+  box-shadow: 3px 0 0 var(--sail), 2px 0 6px rgba(0, 0, 0, 0.45);
 }
 
 .spine-title {
@@ -875,6 +989,7 @@ h1, h2, h3, .brand, .book-title, .hab-title, .tl-name, .pomo-clock {
   background: #d49a3a;
   border-radius: 0 0 2px 2px;
   box-shadow: 0 1px 3px rgba(0, 0, 0, 0.5);
+  z-index: 2;
 }
 .spine-read-dot {
   position: absolute;
@@ -885,6 +1000,7 @@ h1, h2, h3, .brand, .book-title, .hab-title, .tl-name, .pomo-clock {
   height: 5px;
   border-radius: 50%;
   background: var(--done);
+  z-index: 2;
 }
 
 .shelf-plank {
@@ -901,6 +1017,33 @@ h1, h2, h3, .brand, .book-title, .hab-title, .tl-name, .pomo-clock {
 .bookshelf-stage.theme-walnut .shelf-plank {
   background: linear-gradient(180deg, #5e402c 0%, #362316 100%);
   border-top: 1px solid rgba(237, 230, 216, 0.18);
+}
+.shelf-drag-hint {
+  margin-top: 12px;
+  text-align: center;
+  font-size: 11.5px;
+  color: var(--muted);
+  opacity: 0.75;
+}
+
+/* Recortador de Foto da Lombada */
+.crop-stage {
+  display: flex;
+  justify-content: center;
+  padding: 6px 0;
+}
+.crop-canvas {
+  border-radius: 14px;
+  border: 1px solid var(--border);
+  touch-action: none;
+  cursor: grab;
+  background: #070708;
+}
+.crop-canvas:active { cursor: grabbing; }
+.crop-ctrls {
+  display: flex;
+  align-items: center;
+  gap: 10px;
 }
 
 /* Capas e Ficha do Livro */
@@ -1027,7 +1170,7 @@ h1, h2, h3, .brand, .book-title, .hab-title, .tl-name, .pomo-clock {
   display: grid;
   place-items: center;
   background: var(--surface);
-  font-size: 15px;
+  color: var(--muted);
 }
 .online-res-txt {
   display: grid;
