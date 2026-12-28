@@ -50,9 +50,9 @@ const OLD_SEED = [
 const SHELVES_PER_BOOKCASE = 3;
 const photoCache = new Map();
 
-let activeTab = 'reading'; // 'reading' | 'roadmap' | 'library' | 'wishlist' | 'stats'
-let libViewMode = 'shelf'; // 'shelf' | 'list'
-let shelfGroupBy = 'custom'; // 'custom' | 'color' | 'theme'
+let activeTab = 'reading';
+let libViewMode = 'shelf';
+let shelfGroupBy = 'custom';
 let activeBookcaseIdx = 0;
 let libStatusFilter = 'all';
 let libThemeFilter = 'all';
@@ -223,7 +223,6 @@ export function isLivrosEditing() {
   return editingModal;
 }
 
-// ============ BUSCA ONLINE (GOOGLE BOOKS + OPEN LIBRARY) ============
 function cleanCoverUrl(url) {
   if (!url) return '';
   return url.replace(/^http:\/\//i, 'https://').replace('&edge=curl', '');
@@ -274,7 +273,6 @@ async function searchBooksOnline(query) {
   return results.sort((a, b) => (b.coverUrl ? 1 : 0) - (a.coverUrl ? 1 : 0)).slice(0, 8);
 }
 
-// ============ RECORTADOR DE 4 PONTOS COM CORREÇÃO DE PERSPECTIVA ============
 function warpQuadToRect(srcCanvas, quadPts, outW, outH) {
   const sw = srcCanvas.width;
   const sh = srcCanvas.height;
@@ -372,57 +370,6 @@ function buildRotatedSourceCanvas(img, rotDeg, maxSide = 1200) {
   ctx.drawImage(img, -img.width / 2, -img.height / 2);
   return c;
 }
-
-function openQuadCropModal(file, mode, onConfirm) {
-  // mode: 'spine' | 'cover'
-  const prevEditing = editingModal;
-  editingModal = true;
-  const reader = new FileReader();
-  reader.onload = () => {
-    const img = new Image();
-    img.onload = () => {
-      const backdrop = document.createElement('div');
-      backdrop.className = 'modal-backdrop';
-      const box = document.createElement('div');
-      box.className = 'modal-box quad-crop-modal';
-      const close = () => { editingModal = prevEditing; backdrop.remove(); };
-      backdrop.onclick = (e) => { if (e.target === backdrop) close(); };
-
-      const h = document.createElement('h2');
-      h.textContent = mode === 'cover' ? 'Ajustar foto da capa (4 pontos)' : 'Ajustar foto da lombada (4 pontos)';
-      const sub = document.createElement('div');
-      sub.className = 'sub';
-      sub.textContent = 'Arraste os 4 cantos para as extremidades do livro. A perspectiva será corrigida automaticamente.';
-
-      const stage = document.createElement('div');
-      stage.className = 'crop-stage';
-      const canvas = document.createElement('canvas');
-      canvas.className = 'crop-canvas quad-canvas';
-      stage.appendChild(canvas);
-
-      let rot = 0;
-      let srcCanvas = buildRotatedSourceCanvas(img, rot, 1100);
-      let pts = []; // em coordenadas normalizadas 0..1 da imagem fonte
-      let activePt = -1;
-
-      const resetPoints = () => {
-        if (mode === 'spine') {
-          pts = [
-            { x: 0.36, y: 0.08 },
-            { x: 0.64, y: 0.08 },
-            { x: 0.64, y: 0.92 },
-            { x: 0.36, y: 0.92 }
-          ];
-        } else {
-          pts = [
-            { x: 0.14, y: 0.10 },
-            { x: 0.86, y: 0.10 },
-            { x: 0.86, y: 0.90 },
-            { x: 0.14, y: 0.90 }
-          ];
-        }
-      };
-      resetPoints();
 
 function openQuadCropModal(file, mode, onConfirm) {
   const prevEditing = editingModal;
@@ -541,7 +488,6 @@ function openQuadCropModal(file, mode, onConfirm) {
         ctx.closePath();
         ctx.stroke();
 
-        // Destaque e etiqueta "TOPO" na aresta superior (p0 -> p1)
         ctx.strokeStyle = '#9c8674';
         ctx.lineWidth = 3.5;
         ctx.beginPath();
@@ -578,7 +524,6 @@ function openQuadCropModal(file, mode, onConfirm) {
           ctx.stroke();
         });
 
-        // Lupa 3x automática ao arrastar um ponto
         if (activePt >= 0) {
           const ap = cPts[activePt];
           const loupeR = 46;
@@ -791,7 +736,6 @@ function loadSpinePhotoInto(spineEl, photoId, photoApi) {
     img.src = url;
   });
 }
-
 function countReadsInYear(book, year) {
   const comps = (book.completions || []).filter((c) => c.year === year).length;
   if (comps > 0) return comps;
@@ -931,7 +875,6 @@ function makeBookCoverNode(book, large = false, photoApi = null) {
   return makeFallbackCover(book, large);
 }
 
-// ============ MODAL: FICHA DO LIVRO (AO TOCAR NA LOMBADA) ============
 function openBookDetailModal(data, book, callbacks) {
   editingModal = true;
   const { onSave, onStartReading, photoApi } = callbacks;
@@ -996,7 +939,6 @@ function openBookDetailModal(data, book, callbacks) {
       box.appendChild(syn);
     }
 
-    // Bloco rápido de Fotos (Capa & Lombada com Câmera direta ou Galeria)
     const photoPanel = document.createElement('div');
     photoPanel.className = 'book-photo-panel';
 
@@ -1041,7 +983,6 @@ function openBookDetailModal(data, book, callbacks) {
     );
     box.appendChild(photoPanel);
 
-    // Ordem na estante
     if (book.status === 'library' || book.status === 'reading') {
       const owned = getOrderedOwnedBooks(data, data.books.filter((b) => b.status === 'library' || b.status === 'reading'));
       const posIdx = owned.findIndex((x) => x.id === book.id);
@@ -1142,7 +1083,6 @@ function openBookDetailModal(data, book, callbacks) {
   document.body.appendChild(backdrop);
 }
 
-// ============ MODAL: ADICIONAR / EDITAR LIVRO ============
 function openBookModal(data, opts, onSave) {
   editingModal = true;
   const photoApi = opts.photoApi;
@@ -1196,7 +1136,6 @@ function openBookModal(data, opts, onSave) {
   const inAuthor = document.createElement('input');
   inAuthor.className = 'inp'; inAuthor.placeholder = 'Autor'; inAuthor.value = b.author;
 
-  // Bloco da Capa (preview + URL + Câmera/Galeria)
   const coverSection = document.createElement('div');
   coverSection.className = 'book-photo-panel';
 
@@ -1255,7 +1194,6 @@ function openBookModal(data, opts, onSave) {
   coverRight.append(inCoverUrl, coverBtns);
   coverRow.append(coverPrevWrap, coverRight);
 
-  // Linha da Foto real da Lombada (Câmera ou Galeria)
   const spineRow = document.createElement('div');
   spineRow.className = 'book-photo-row';
   spineRow.style.paddingTop = '8px';
@@ -1293,6 +1231,7 @@ function openBookModal(data, opts, onSave) {
   btnRmSpinePhoto.onclick = () => {
     const oldId = b.spinePhotoId;
     b.spinePhotoId = '';
+    b.spineAspect = 0;
     photoCache.delete(oldId);
     if (oldId && photoApi?.deletePhoto) photoApi.deletePhoto(oldId).catch(() => {});
     afterSpineChange();
@@ -1671,7 +1610,6 @@ function openBatchImportModal(data, onSave) {
   document.body.appendChild(backdrop);
 }
 
-// ============ EMPACOTAMENTO EM PRATELEIRAS FIXAS E ESTANTES (3 POR ESTANTE) ============
 function packBooksIntoRows(books, maxRowWidth, labelPrefix = '') {
   const rows = [];
   const gap = 3;
@@ -1800,7 +1738,6 @@ function attachSpineDrag(spine, book, canDrag, data, caseEl, onReorder, onTap) {
   });
 }
 
-// ============ RENDERIZADOR DA ESTANTE VIRTUAL V2 ============
 function buildVirtualShelf(data, filteredBooks, containerWidth, callbacks) {
   const { onSave, onStartReading, photoApi } = callbacks;
   const wrap = document.createElement('div');
@@ -2179,7 +2116,6 @@ export function renderLivros(container, rawData, onSave, onReadToday, photoApi) 
     }
   }
 
-  // ============ ABA 1: LENDO AGORA ============
   if (activeTab === 'reading') {
     const reading = sortBooks(data.books.filter((b) => b.status === 'reading'));
     if (!reading.length) {
@@ -2338,7 +2274,6 @@ export function renderLivros(container, rawData, onSave, onReadToday, photoApi) 
     return;
   }
 
-  // ============ ABA 2: ROTEIRO (FILA DE LEITURA) ============
   if (activeTab === 'roadmap') {
     const rmHead = document.createElement('div');
     rmHead.className = 'bib-panel';
@@ -2452,7 +2387,6 @@ export function renderLivros(container, rawData, onSave, onReadToday, photoApi) 
     return;
   }
 
-  // ============ ABA 3: MINHA BIBLIOTECA (ESTANTE V2 + LISTA) ============
   if (activeTab === 'library') {
     const owned = data.books.filter((b) => b.status === 'library' || b.status === 'reading');
 
@@ -2659,7 +2593,6 @@ export function renderLivros(container, rawData, onSave, onReadToday, photoApi) 
     return;
   }
 
-  // ============ ABA 4: QUERO TER ============
   if (activeTab === 'wishlist') {
     const wish = data.books.filter((b) => b.status === 'wishlist');
 
@@ -2778,7 +2711,6 @@ export function renderLivros(container, rawData, onSave, onReadToday, photoApi) 
     return;
   }
 
-  // ============ ABA 5: RESUMO (DASHBOARD) ============
   const owned = data.books.filter((b) => b.status === 'library' || b.status === 'reading');
   const readsThisYear = owned.reduce((acc, b) => acc + countReadsInYear(b, curYear), 0);
   const readsThisMonth = owned.reduce((acc, b) => acc + (b.completions || []).filter((c) => c.month === curMonth).length, 0);
