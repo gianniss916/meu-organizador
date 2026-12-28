@@ -1,3 +1,4 @@
+js
 import { ico, icoEl } from './icons.js';
 
 const DEFAULT_THEMES = [
@@ -48,7 +49,7 @@ const OLD_SEED = [
 ];
 
 const SHELVES_PER_BOOKCASE = 3;
-const spinePhotoCache = new Map();
+const photoCache = new Map();
 
 let activeTab = 'reading'; // 'reading' | 'roadmap' | 'library' | 'wishlist' | 'stats'
 let libViewMode = 'shelf'; // 'shelf' | 'list'
@@ -111,11 +112,9 @@ function hexToHsl(hex) {
 
 function colorGradientKey(hex) {
   const { h, s, l } = hexToHsl(hex);
-  // Escuros/pretos -> Cores em arco-íris (vermelho->ocre->verde->azul->roxo) -> Neutros/creme/branco
   if (l < 0.17) return [0, l, h];
   if (s < 0.15 && l > 0.65) return [2, l, h];
   if (s < 0.14) return [0, 0.2 + l * 0.5, h];
-  // Desloca matiz para começar no vinho/vermelho (0) e fluir suavemente até roxo (~300)
   const hAdj = (h + 15) % 360;
   return [1, hAdj, 1 - l];
 }
@@ -169,6 +168,7 @@ function convertOldBooks(list) {
     currentPage: 0,
     lastReadDate: '',
     coverUrl: '',
+    coverPhotoId: '',
     spineColor: '',
     spinePhotoId: '',
     shelfOrder: i,
@@ -271,8 +271,108 @@ async function searchBooksOnline(query) {
   return results.sort((a, b) => (b.coverUrl ? 1 : 0) - (a.coverUrl ? 1 : 0)).slice(0, 8);
 }
 
-// ============ RECORTADOR VERTICAL PARA FOTO DA LOMBADA ============
-function openSpineCropModal(file, onConfirm) {
+// ============ RECORTADOR DE 4 PONTOS COM CORREÇÃO DE PERSPECTIVA ============
+function warpQuadToRect(srcCanvas, quadPts, outW, outH) {
+  const sw = srcCanvas.width;
+  const sh = srcCanvas.height;
+  const sctx = srcCanvas.getContext('2d', { willReadFrequently: true });
+  const srcData = sctx.getImageData(0, 0, sw, sh).data;
+
+  const outCanvas = document.createElement('canvas');
+  outCanvas.width = outW;
+  outCanvas.height = outH;
+  const octx = outCanvas.getContext('2d');
+  const outImg = octx.createImageData(outW, outH);
+  const dst = outImg.data;
+
+  const [p0, p1, p2, p3] = quadPts;
+  const dx1 = p1.x - p2.x, dy1 = p1.y - p2.y;
+  const dx2 = p3.x - p2.x, dy2 = p3.y - p2.y;
+  const sx = p0.x - p1.x + p2.x - p3.x;
+  const sy = p0.y - p1.y + p2.y - p3.y;
+  const det = dx1 * dy2 - dy1 * dx2;
+
+  let g = 0, h = 0;
+  if (Math.abs(det) > 1e-6) {
+    g = (sx * dy2 - sy * dx2) / det;
+    h = (dx1 * sy - dy1 * sx) / det;
+  }
+
+  const a = p1.x - p0.x + g * p1.x;
+  const b = p3.x - p0.x + h * p3.x;
+  const c = p0.x;
+  const d = p1.y - p0.y + g * p1.y;
+  const e = p3.y - p0.y + h * p3.y;
+  const f = p0.y;
+
+  const maxX = sw - 1;
+  const maxY = sh - 1;
+  const denomX = outW > 1 ? outW - 1 : 1;
+  const denomY = outH > 1 ? outH - 1 : 1;
+
+  for (let v = 0; v < outH; v++) {
+    const ny = v / denomY;
+    for (let u = 0; u < outW; u++) {
+      const nx = u / denomX;
+      const w = g * nx + h * ny + 1;
+      const px = (a * nx + b * ny + c) / w;
+      const py = (d * nx + e * ny + f) / w;
+
+      const idx = (v * outW + u) * 4;
+      if (px < 0 || py < 0 || px > maxX || py > maxY) {
+        dst[idx] = 18; dst[idx + 1] = 16; dst[idx + 2] = 15; dst[idx + 3] = 255;
+        continue;
+      }
+
+      const x0 = Math.floor(px);
+      const y0 = Math.floor(py);
+      const x1 = x0 < maxX ? x0 + 1 : maxX;
+      const y1 = y0 < maxY ? y0 + 1 : maxY;
+      const fx = px - x0;
+      const fy = py - y0;
+      const w00 = (1 - fx) * (1 - fy);
+      const w10 = fx * (1 - fy);
+      const w01 = (1 - fx) * fy;
+      const w11 = fx * fy;
+
+      const i00 = (y0 * sw + x0) * 4;
+      const i10 = (y0 * sw + x1) * 4;
+      const i01 = (y1 * sw + x0) * 4;
+      const i11 = (y1 * sw + x1) * 4;
+
+      dst[idx] = srcData[i00] * w00 + srcData[i10] * w10 + srcData[i01] * w01 + srcData[i11] * w11;
+      dst[idx + 1] = srcData[i00 + 1] * w00 + srcData[i10 + 1] * w10 + srcData[i01 + 1] * w01 + srcData[i11 + 1] * w11;
+      dst[idx + 2] = srcData[i00 + 2] * w00 + srcData[i10 + 2] * w10 + srcData[i01 + 2] * w01 + srcData[i11 + 2] * w11;
+      dst[idx + 3] = 255;
+    }
+  }
+
+  octx.putImageData(outImg, 0, 0);
+  return outCanvas;
+}
+
+function buildRotatedSourceCanvas(img, rotDeg, maxSide = 1200) {
+  const is90 = rotDeg === 90 || rotDeg === 270;
+  const rawW = is90 ? img.height : img.width;
+  const rawH = is90 ? img.width : img.height;
+  const scale = Math.min(1, maxSide / Math.max(rawW, rawH));
+  const cw = Math.max(1, Math.round(rawW * scale));
+  const ch = Math.max(1, Math.round(rawH * scale));
+
+  const c = document.createElement('canvas');
+  c.width = cw;
+  c.height = ch;
+  const ctx = c.getContext('2d');
+  ctx.translate(cw / 2, ch / 2);
+  ctx.rotate((rotDeg * Math.PI) / 180);
+  ctx.scale(scale, scale);
+  ctx.drawImage(img, -img.width / 2, -img.height / 2);
+  return c;
+}
+
+function openQuadCropModal(file, mode, onConfirm) {
+  // mode: 'spine' | 'cover'
+  const prevEditing = editingModal;
   editingModal = true;
   const reader = new FileReader();
   reader.onload = () => {
@@ -281,97 +381,209 @@ function openSpineCropModal(file, onConfirm) {
       const backdrop = document.createElement('div');
       backdrop.className = 'modal-backdrop';
       const box = document.createElement('div');
-      box.className = 'modal-box spine-crop-modal';
-      const close = () => { editingModal = false; backdrop.remove(); };
+      box.className = 'modal-box quad-crop-modal';
+      const close = () => { editingModal = prevEditing; backdrop.remove(); };
       backdrop.onclick = (e) => { if (e.target === backdrop) close(); };
 
       const h = document.createElement('h2');
-      h.textContent = 'Ajustar foto da lombada';
+      h.textContent = mode === 'cover' ? 'Ajustar foto da capa (4 pontos)' : 'Ajustar foto da lombada (4 pontos)';
       const sub = document.createElement('div');
       sub.className = 'sub';
-      sub.textContent = 'Arraste a imagem e ajuste o zoom para enquadrar apenas a lombada na moldura.';
+      sub.textContent = 'Arraste os 4 cantos para as extremidades do livro. A perspectiva será corrigida automaticamente.';
 
       const stage = document.createElement('div');
       stage.className = 'crop-stage';
       const canvas = document.createElement('canvas');
-      canvas.width = 160;
-      canvas.height = 360;
-      canvas.className = 'crop-canvas';
+      canvas.className = 'crop-canvas quad-canvas';
       stage.appendChild(canvas);
 
-      const frameW = 74;
-      const frameH = 310;
-      const frameX = (canvas.width - frameW) / 2;
-      const frameY = (canvas.height - frameH) / 2;
+      let rot = 0;
+      let srcCanvas = buildRotatedSourceCanvas(img, rot, 1100);
+      let pts = []; // em coordenadas normalizadas 0..1 da imagem fonte
+      let activePt = -1;
 
-      let zoom = 1;
-      let rot = 0; // 0 | 90 | 180 | 270
-      let panX = 0;
-      let panY = 0;
+      const resetPoints = () => {
+        if (mode === 'spine') {
+          pts = [
+            { x: 0.36, y: 0.08 },
+            { x: 0.64, y: 0.08 },
+            { x: 0.64, y: 0.92 },
+            { x: 0.36, y: 0.92 }
+          ];
+        } else {
+          pts = [
+            { x: 0.14, y: 0.10 },
+            { x: 0.86, y: 0.10 },
+            { x: 0.86, y: 0.90 },
+            { x: 0.14, y: 0.90 }
+          ];
+        }
+      };
+      resetPoints();
+
+      const setupCanvasSize = () => {
+        const maxW = Math.min(window.innerWidth - 64, 400);
+        const maxH = Math.min(window.innerHeight * 0.54, 460);
+        const ratio = Math.min(maxW / srcCanvas.width, maxH / srcCanvas.height);
+        canvas.width = Math.max(180, Math.round(srcCanvas.width * ratio));
+        canvas.height = Math.max(180, Math.round(srcCanvas.height * ratio));
+      };
+      setupCanvasSize();
 
       const draw = () => {
         const ctx = canvas.getContext('2d');
-        ctx.clearRect(0, 0, canvas.width, canvas.height);
-        ctx.fillStyle = '#070708';
-        ctx.fillRect(0, 0, canvas.width, canvas.height);
+        const cw = canvas.width;
+        const ch = canvas.height;
+        ctx.clearRect(0, 0, cw, ch);
+        ctx.drawImage(srcCanvas, 0, 0, cw, ch);
 
-        const isRot90 = rot === 90 || rot === 270;
-        const iw = isRot90 ? img.height : img.width;
-        const ih = isRot90 ? img.width : img.height;
-        const baseScale = Math.max(frameW / iw, frameH / ih);
-        const s = baseScale * zoom;
+        const cPts = pts.map((p) => ({ x: p.x * cw, y: p.y * ch }));
 
+        // Escurece área externa usando evenodd
         ctx.save();
-        ctx.translate(canvas.width / 2 + panX, canvas.height / 2 + panY);
-        ctx.rotate((rot * Math.PI) / 180);
-        ctx.scale(s, s);
-        ctx.drawImage(img, -img.width / 2, -img.height / 2);
-        ctx.restore();
+        ctx.fillStyle = 'rgba(7, 7, 8, 0.62)';
+        ctx.beginPath();
+        ctx.rect(0, 0, cw, ch);
+        ctx.moveTo(cPts[0].x, cPts[0].y);
+        ctx.lineTo(cPts[1].x, cPts[1].y);
+        ctx.lineTo(cPts[2].x, cPts[2].y);
+        ctx.lineTo(cPts[3].x, cPts[3].y);
+        ctx.closePath();
+        ctx.fill('evenodd');
 
-        // Máscara fora da lombada
-        ctx.fillStyle = 'rgba(7, 7, 8, 0.72)';
-        ctx.fillRect(0, 0, canvas.width, frameY);
-        ctx.fillRect(0, frameY + frameH, canvas.width, canvas.height - (frameY + frameH));
-        ctx.fillRect(0, frameY, frameX, frameH);
-        ctx.fillRect(frameX + frameW, frameY, canvas.width - (frameX + frameW), frameH);
-
+        // Borda do quadrilátero
         ctx.strokeStyle = '#ede6d8';
         ctx.lineWidth = 2;
-        ctx.strokeRect(frameX, frameY, frameW, frameH);
+        ctx.beginPath();
+        ctx.moveTo(cPts[0].x, cPts[0].y);
+        ctx.lineTo(cPts[1].x, cPts[1].y);
+        ctx.lineTo(cPts[2].x, cPts[2].y);
+        ctx.lineTo(cPts[3].x, cPts[3].y);
+        ctx.closePath();
+        ctx.stroke();
+
+        // 4 alças com mira central
+        cPts.forEach((pt, idx) => {
+          const isAct = idx === activePt;
+          ctx.beginPath();
+          ctx.arc(pt.x, pt.y, isAct ? 15 : 13, 0, Math.PI * 2);
+          ctx.fillStyle = isAct ? 'rgba(237, 230, 216, 0.35)' : 'rgba(20, 18, 16, 0.55)';
+          ctx.fill();
+          ctx.lineWidth = 2.5;
+          ctx.strokeStyle = '#ede6d8';
+          ctx.stroke();
+
+          // Cruz de mira no centro exato do ponto
+          ctx.beginPath();
+          ctx.moveTo(pt.x - 5, pt.y);
+          ctx.lineTo(pt.x + 5, pt.y);
+          ctx.moveTo(pt.x, pt.y - 5);
+          ctx.lineTo(pt.x, pt.y + 5);
+          ctx.lineWidth = 1.5;
+          ctx.strokeStyle = '#ede6d8';
+          ctx.stroke();
+        });
+
+        // Lupa circular automática enquanto arrasta um ponto
+        if (activePt >= 0) {
+          const ap = cPts[activePt];
+          const loupeR = 44;
+          const placeRight = ap.x < cw * 0.5;
+          const lx = placeRight ? cw - loupeR - 10 : loupeR + 10;
+          const ly = loupeR + 10;
+          const zoom = 2.2;
+          const sx = pts[activePt].x * srcCanvas.width;
+          const sy = pts[activePt].y * srcCanvas.height;
+          const sampleR = (loupeR / zoom) * (srcCanvas.width / cw);
+
+          ctx.save();
+          ctx.beginPath();
+          ctx.arc(lx, ly, loupeR, 0, Math.PI * 2);
+          ctx.clip();
+          ctx.fillStyle = '#070708';
+          ctx.fillRect(lx - loupeR, ly - loupeR, loupeR * 2, loupeR * 2);
+          ctx.drawImage(
+            srcCanvas,
+            sx - sampleR, sy - sampleR, sampleR * 2, sampleR * 2,
+            lx - loupeR, ly - loupeR, loupeR * 2, loupeR * 2
+          );
+          ctx.strokeStyle = 'rgba(237, 230, 216, 0.9)';
+          ctx.lineWidth = 1.5;
+          ctx.beginPath();
+          ctx.moveTo(lx - 10, ly); ctx.lineTo(lx + 10, ly);
+          ctx.moveTo(lx, ly - 10); ctx.lineTo(lx, ly + 10);
+          ctx.stroke();
+          ctx.restore();
+
+          ctx.beginPath();
+          ctx.arc(lx, ly, loupeR, 0, Math.PI * 2);
+          ctx.lineWidth = 2.5;
+          ctx.strokeStyle = '#ede6d8';
+          ctx.stroke();
+        }
+        ctx.restore();
       };
       draw();
 
-      let dragging = false;
-      let lastX = 0, lastY = 0;
-      canvas.onpointerdown = (e) => {
-        dragging = true;
-        lastX = e.clientX; lastY = e.clientY;
-        canvas.setPointerCapture(e.pointerId);
+      const getCanvasPos = (e) => {
+        const rect = canvas.getBoundingClientRect();
+        return {
+          x: ((e.clientX - rect.left) / rect.width) * canvas.width,
+          y: ((e.clientY - rect.top) / rect.height) * canvas.height
+        };
       };
+
+      canvas.onpointerdown = (e) => {
+        const pos = getCanvasPos(e);
+        let best = -1;
+        let bestDist = 42;
+        pts.forEach((p, idx) => {
+          const d = Math.hypot(p.x * canvas.width - pos.x, p.y * canvas.height - pos.y);
+          if (d < bestDist) { bestDist = d; best = idx; }
+        });
+        if (best >= 0) {
+          activePt = best;
+          canvas.setPointerCapture(e.pointerId);
+          draw();
+        }
+      };
+
       canvas.onpointermove = (e) => {
-        if (!dragging) return;
-        panX += e.clientX - lastX;
-        panY += e.clientY - lastY;
-        lastX = e.clientX; lastY = e.clientY;
+        if (activePt < 0) return;
+        const pos = getCanvasPos(e);
+        pts[activePt] = {
+          x: Math.max(0, Math.min(1, pos.x / canvas.width)),
+          y: Math.max(0, Math.min(1, pos.y / canvas.height))
+        };
         draw();
       };
-      canvas.onpointerup = () => { dragging = false; };
-      canvas.onpointercancel = () => { dragging = false; };
 
-      const ctrlRow = document.createElement('div');
-      ctrlRow.className = 'crop-ctrls';
-      const zoomLbl = document.createElement('span');
-      zoomLbl.className = 'sub'; zoomLbl.textContent = 'Zoom';
-      const zoomInp = document.createElement('input');
-      zoomInp.type = 'range'; zoomInp.min = '1'; zoomInp.max = '4.5'; zoomInp.step = '0.05'; zoomInp.value = '1';
-      zoomInp.style.flex = '1';
-      zoomInp.oninput = () => { zoom = Number(zoomInp.value); draw(); };
+      const endDrag = () => {
+        if (activePt >= 0) {
+          activePt = -1;
+          draw();
+        }
+      };
+      canvas.onpointerup = endDrag;
+      canvas.onpointercancel = endDrag;
 
+      const tools = document.createElement('div');
+      tools.className = 'crop-ctrls';
       const rotBtn = document.createElement('button');
       rotBtn.type = 'button'; rotBtn.className = 'btn mini';
       rotBtn.innerHTML = `${ico('repeat', 12)} Girar 90°`;
-      rotBtn.onclick = () => { rot = (rot + 90) % 360; panX = 0; panY = 0; draw(); };
-      ctrlRow.append(zoomLbl, zoomInp, rotBtn);
+      rotBtn.onclick = () => {
+        rot = (rot + 90) % 360;
+        srcCanvas = buildRotatedSourceCanvas(img, rot, 1100);
+        setupCanvasSize();
+        resetPoints();
+        draw();
+      };
+      const rstBtn = document.createElement('button');
+      rstBtn.type = 'button'; rstBtn.className = 'btn mini';
+      rstBtn.textContent = 'Resetar pontos';
+      rstBtn.onclick = () => { resetPoints(); draw(); };
+      tools.append(rotBtn, rstBtn);
 
       const foot = document.createElement('div');
       foot.className = 'modal-foot';
@@ -380,39 +592,23 @@ function openSpineCropModal(file, onConfirm) {
       cancel.onclick = close;
 
       const okBtn = document.createElement('button');
-      okBtn.type = 'button'; okBtn.className = 'btn primary'; okBtn.textContent = 'Usar lombada';
+      okBtn.type = 'button'; okBtn.className = 'btn primary';
+      okBtn.textContent = mode === 'cover' ? 'Usar capa' : 'Usar lombada';
       okBtn.onclick = () => {
-        // Exporta recorte limpo 110x460px JPEG ~15KB
-        const out = document.createElement('canvas');
-        out.width = 110;
-        out.height = 460;
-        const octx = out.getContext('2d');
-        const ratioX = out.width / frameW;
-        const ratioY = out.height / frameH;
-        const ratio = (ratioX + ratioY) / 2;
-
-        const isRot90 = rot === 90 || rot === 270;
-        const iw = isRot90 ? img.height : img.width;
-        const ih = isRot90 ? img.width : img.height;
-        const baseScale = Math.max(frameW / iw, frameH / ih);
-        const s = baseScale * zoom * ratio;
-
-        octx.fillStyle = '#12100f';
-        octx.fillRect(0, 0, out.width, out.height);
-        octx.save();
-        octx.translate(out.width / 2 + panX * ratioX, out.height / 2 + panY * ratioY);
-        octx.rotate((rot * Math.PI) / 180);
-        octx.scale(s, s);
-        octx.drawImage(img, -img.width / 2, -img.height / 2);
-        octx.restore();
-
-        const dataUrl = out.toDataURL('image/jpeg', 0.78);
+        const quadSrc = pts.map((p) => ({
+          x: p.x * srcCanvas.width,
+          y: p.y * srcCanvas.height
+        }));
+        const outW = mode === 'cover' ? 320 : 120;
+        const outH = mode === 'cover' ? 480 : 460;
+        const warped = warpQuadToRect(srcCanvas, quadSrc, outW, outH);
+        const dataUrl = warped.toDataURL('image/jpeg', 0.8);
         close();
         onConfirm(dataUrl);
       };
 
       foot.append(cancel, okBtn);
-      box.append(h, sub, stage, ctrlRow, foot);
+      box.append(h, sub, stage, tools, foot);
       backdrop.appendChild(box);
       document.body.appendChild(backdrop);
     };
@@ -421,33 +617,55 @@ function openSpineCropModal(file, onConfirm) {
   reader.readAsDataURL(file);
 }
 
-function triggerSpinePhotoPicker(book, photoApi, onUpdated) {
+function pickImageFile(useCamera, onFile) {
+  const inp = document.createElement('input');
+  inp.type = 'file';
+  inp.accept = 'image/*';
+  if (useCamera) inp.setAttribute('capture', 'environment');
+  inp.onchange = () => {
+    const file = inp.files?.[0];
+    if (file) onFile(file);
+  };
+  inp.click();
+}
+
+function triggerBookPhotoFlow(book, mode, useCamera, photoApi, onUpdated) {
   if (!photoApi?.savePhoto) {
     alert('Função de fotos indisponível no momento.');
     return;
   }
-  const inp = document.createElement('input');
-  inp.type = 'file';
-  inp.accept = 'image/*';
-  inp.onchange = () => {
-    const file = inp.files?.[0];
-    if (!file) return;
-    openSpineCropModal(file, async (dataUrl) => {
-      const id = book.spinePhotoId || uid('sp');
-      spinePhotoCache.set(id, dataUrl);
-      book.spinePhotoId = id;
+  pickImageFile(useCamera, (file) => {
+    openQuadCropModal(file, mode, async (dataUrl) => {
+      const field = mode === 'cover' ? 'coverPhotoId' : 'spinePhotoId';
+      const prefix = mode === 'cover' ? 'cv' : 'sp';
+      const id = book[field] || uid(prefix);
+      photoCache.set(id, dataUrl);
+      book[field] = id;
       try {
         await photoApi.savePhoto(id, dataUrl);
       } catch (_) {}
       onUpdated();
     });
-  };
-  inp.click();
+  });
+}
+
+function loadPhotoFromStore(photoId, photoApi, onUrl) {
+  if (!photoId) return;
+  if (photoCache.has(photoId)) {
+    onUrl(photoCache.get(photoId));
+    return;
+  }
+  if (!photoApi?.loadPhoto) return;
+  photoApi.loadPhoto(photoId).then((url) => {
+    if (url) {
+      photoCache.set(photoId, url);
+      onUrl(url);
+    }
+  }).catch(() => {});
 }
 
 function loadSpinePhotoInto(spineEl, photoId, photoApi) {
-  if (!photoId) return;
-  const apply = (url) => {
+  loadPhotoFromStore(photoId, photoApi, (url) => {
     if (!url || !spineEl.isConnected) return;
     spineEl.classList.add('has-photo');
     let img = spineEl.querySelector('.spine-photo-img');
@@ -459,18 +677,7 @@ function loadSpinePhotoInto(spineEl, photoId, photoApi) {
       spineEl.prepend(img);
     }
     img.src = url;
-  };
-  if (spinePhotoCache.has(photoId)) {
-    apply(spinePhotoCache.get(photoId));
-    return;
-  }
-  if (!photoApi?.loadPhoto) return;
-  photoApi.loadPhoto(photoId).then((url) => {
-    if (url) {
-      spinePhotoCache.set(photoId, url);
-      apply(url);
-    }
-  }).catch(() => {});
+  });
 }
 
 function countReadsInYear(book, year) {
@@ -562,19 +769,6 @@ function makeSortSelect(onChange) {
   return sel;
 }
 
-function makeBookCoverNode(book, large = false) {
-  if (book.coverUrl) {
-    const img = document.createElement('img');
-    img.src = book.coverUrl;
-    img.alt = book.title;
-    img.className = large ? 'book-detail-cover' : 'book-mini-cover';
-    img.loading = 'lazy';
-    img.onerror = () => { img.replaceWith(makeFallbackCover(book, large)); };
-    return img;
-  }
-  return makeFallbackCover(book, large);
-}
-
 function makeFallbackCover(book, large = false) {
   const div = document.createElement('div');
   const bg = getBookSpineColor(book);
@@ -590,6 +784,39 @@ function makeFallbackCover(book, large = false) {
     div.appendChild(a);
   }
   return div;
+}
+
+function makeBookCoverNode(book, large = false, photoApi = null) {
+  const cls = large ? 'book-detail-cover' : 'book-mini-cover';
+  if (book.coverPhotoId) {
+    if (photoCache.has(book.coverPhotoId)) {
+      const img = document.createElement('img');
+      img.src = photoCache.get(book.coverPhotoId);
+      img.alt = book.title;
+      img.className = cls;
+      return img;
+    }
+    const holder = makeFallbackCover(book, large);
+    loadPhotoFromStore(book.coverPhotoId, photoApi, (url) => {
+      if (!url || !holder.isConnected) return;
+      const img = document.createElement('img');
+      img.src = url;
+      img.alt = book.title;
+      img.className = cls;
+      holder.replaceWith(img);
+    });
+    return holder;
+  }
+  if (book.coverUrl) {
+    const img = document.createElement('img');
+    img.src = book.coverUrl;
+    img.alt = book.title;
+    img.className = cls;
+    img.loading = 'lazy';
+    img.onerror = () => { img.replaceWith(makeFallbackCover(book, large)); };
+    return img;
+  }
+  return makeFallbackCover(book, large);
 }
 
 // ============ MODAL: FICHA DO LIVRO (AO TOCAR NA LOMBADA) ============
@@ -608,7 +835,7 @@ function openBookDetailModal(data, book, callbacks) {
 
     const hero = document.createElement('div');
     hero.className = 'book-detail-hero';
-    hero.appendChild(makeBookCoverNode(book, true));
+    hero.appendChild(makeBookCoverNode(book, true, photoApi));
 
     const info = document.createElement('div');
     info.className = 'book-detail-info';
@@ -657,7 +884,52 @@ function openBookDetailModal(data, book, callbacks) {
       box.appendChild(syn);
     }
 
-    // Posição na estante + Foto real da lombada
+    // Bloco rápido de Fotos (Capa & Lombada com Câmera direta ou Galeria)
+    const photoPanel = document.createElement('div');
+    photoPanel.className = 'book-photo-panel';
+
+    const mkPhotoRow = (labelText, mode) => {
+      const row = document.createElement('div');
+      row.className = 'book-photo-row';
+      const lbl = document.createElement('span');
+      lbl.className = 'sub';
+      lbl.textContent = labelText;
+
+      const btns = document.createElement('div');
+      btns.style.cssText = 'display:flex; gap:6px; flex-wrap:wrap;';
+
+      const camBtn = document.createElement('button');
+      camBtn.type = 'button'; camBtn.className = 'btn mini';
+      camBtn.innerHTML = `${ico('camera', 12)} Câmera`;
+      camBtn.onclick = () => {
+        triggerBookPhotoFlow(book, mode, true, photoApi, () => {
+          onSave(false);
+          renderContent();
+        });
+      };
+
+      const galBtn = document.createElement('button');
+      galBtn.type = 'button'; galBtn.className = 'btn mini';
+      galBtn.innerHTML = `${ico('upload', 12)} Galeria`;
+      galBtn.onclick = () => {
+        triggerBookPhotoFlow(book, mode, false, photoApi, () => {
+          onSave(false);
+          renderContent();
+        });
+      };
+
+      btns.append(camBtn, galBtn);
+      row.append(lbl, btns);
+      return row;
+    };
+
+    photoPanel.append(
+      mkPhotoRow('Foto da capa:', 'cover'),
+      mkPhotoRow('Foto da lombada:', 'spine')
+    );
+    box.appendChild(photoPanel);
+
+    // Ordem na estante
     if (book.status === 'library' || book.status === 'reading') {
       const owned = getOrderedOwnedBooks(data, data.books.filter((b) => b.status === 'library' || b.status === 'reading'));
       const posIdx = owned.findIndex((x) => x.id === book.id);
@@ -665,23 +937,14 @@ function openBookDetailModal(data, book, callbacks) {
       const posBox = document.createElement('div');
       posBox.className = 'shelf-pos-box';
 
-      const btnPhoto = document.createElement('button');
-      btnPhoto.type = 'button';
-      btnPhoto.className = 'btn mini';
-      btnPhoto.innerHTML = `${ico('camera', 13)} ${book.spinePhotoId ? 'Trocar lombada' : 'Foto da lombada'}`;
-      btnPhoto.onclick = () => {
-        backdrop.remove();
-        editingModal = false;
-        triggerSpinePhotoPicker(book, photoApi, () => onSave(true));
-      };
-
-      const spacer = document.createElement('div');
-      spacer.style.flex = '1';
+      const posTitle = document.createElement('span');
+      posTitle.className = 'sub';
+      posTitle.textContent = 'Posição na estante:';
+      posTitle.style.flex = '1';
 
       const btnLeft = document.createElement('button');
       btnLeft.className = 'btn mini';
       btnLeft.innerHTML = ico('arrow-left', 13);
-      btnLeft.title = 'Mover para a esquerda';
       btnLeft.disabled = posIdx <= 0;
       btnLeft.onclick = () => {
         if (moveOwnedBookStep(data, book.id, -1)) {
@@ -698,7 +961,6 @@ function openBookDetailModal(data, book, callbacks) {
       const btnRight = document.createElement('button');
       btnRight.className = 'btn mini';
       btnRight.innerHTML = ico('arrow-right', 13);
-      btnRight.title = 'Mover para a direita';
       btnRight.disabled = posIdx < 0 || posIdx >= owned.length - 1;
       btnRight.onclick = () => {
         if (moveOwnedBookStep(data, book.id, 1)) {
@@ -707,7 +969,7 @@ function openBookDetailModal(data, book, callbacks) {
         }
       };
 
-      posBox.append(btnPhoto, spacer, btnLeft, posLbl, btnRight);
+      posBox.append(posTitle, btnLeft, posLbl, btnRight);
       box.appendChild(posBox);
     }
 
@@ -786,6 +1048,7 @@ function openBookModal(data, opts, onSave) {
     currentPage: 0,
     lastReadDate: '',
     coverUrl: '',
+    coverPhotoId: '',
     spineColor: '',
     spinePhotoId: '',
     shelfOrder: data.books.length,
@@ -811,7 +1074,7 @@ function openBookModal(data, opts, onSave) {
   const btnSearch = document.createElement('button');
   btnSearch.type = 'button'; btnSearch.className = 'btn';
   btnSearch.style.whiteSpace = 'nowrap';
-  btnSearch.innerHTML = `${ico('search', 13)} Capa`;
+  btnSearch.innerHTML = `${ico('search', 13)} Buscar`;
   sRow.append(inTitle, btnSearch);
 
   const sResults = document.createElement('div');
@@ -821,13 +1084,37 @@ function openBookModal(data, opts, onSave) {
   const inAuthor = document.createElement('input');
   inAuthor.className = 'inp'; inAuthor.placeholder = 'Autor'; inAuthor.value = b.author;
 
+  // Bloco da Capa (preview + URL + Câmera/Galeria)
+  const coverSection = document.createElement('div');
+  coverSection.className = 'book-photo-panel';
+
   const coverRow = document.createElement('div');
   coverRow.className = 'cover-edit-row';
   const coverPrevWrap = document.createElement('div');
+
+  const coverRight = document.createElement('div');
+  coverRight.style.cssText = 'flex:1; display:grid; gap:6px; min-width:0;';
+
   const inCoverUrl = document.createElement('input');
   inCoverUrl.className = 'inp';
-  inCoverUrl.placeholder = 'URL da capa (ou use Buscar Capa)';
+  inCoverUrl.placeholder = 'Link da capa (opcional)';
   inCoverUrl.value = b.coverUrl || '';
+
+  const coverBtns = document.createElement('div');
+  coverBtns.style.cssText = 'display:flex; gap:6px; flex-wrap:wrap;';
+
+  const btnCoverCam = document.createElement('button');
+  btnCoverCam.type = 'button'; btnCoverCam.className = 'btn mini';
+  btnCoverCam.innerHTML = `${ico('camera', 12)} Capa (Câmera)`;
+
+  const btnCoverGal = document.createElement('button');
+  btnCoverGal.type = 'button'; btnCoverGal.className = 'btn mini';
+  btnCoverGal.innerHTML = `${ico('upload', 12)} Capa (Galeria)`;
+
+  const btnRmCoverPhoto = document.createElement('button');
+  btnRmCoverPhoto.type = 'button';
+  btnRmCoverPhoto.className = 'btn mini danger' + (b.coverPhotoId ? '' : ' hidden');
+  btnRmCoverPhoto.textContent = 'Remover foto';
 
   const refreshCoverPreview = () => {
     coverPrevWrap.innerHTML = '';
@@ -835,57 +1122,73 @@ function openBookModal(data, opts, onSave) {
       title: inTitle.value || b.title || 'Livro',
       author: inAuthor.value || b.author || '',
       coverUrl: inCoverUrl.value.trim(),
+      coverPhotoId: b.coverPhotoId,
       spineColor: b.spineColor
-    }, false));
+    }, false, photoApi));
+    btnRmCoverPhoto.classList.toggle('hidden', !b.coverPhotoId);
+  };
+
+  btnCoverCam.onclick = () => triggerBookPhotoFlow(b, 'cover', true, photoApi, refreshCoverPreview);
+  btnCoverGal.onclick = () => triggerBookPhotoFlow(b, 'cover', false, photoApi, refreshCoverPreview);
+  btnRmCoverPhoto.onclick = () => {
+    const oldId = b.coverPhotoId;
+    b.coverPhotoId = '';
+    photoCache.delete(oldId);
+    if (oldId && photoApi?.deletePhoto) photoApi.deletePhoto(oldId).catch(() => {});
+    refreshCoverPreview();
   };
   inCoverUrl.oninput = refreshCoverPreview;
-  coverRow.append(coverPrevWrap, inCoverUrl);
 
-  // Foto real da lombada
-  const spinePhotoRow = document.createElement('div');
-  spinePhotoRow.style.cssText = 'display:flex; gap:8px; align-items:center; flex-wrap:wrap;';
-  const btnSpinePhoto = document.createElement('button');
-  btnSpinePhoto.type = 'button';
-  btnSpinePhoto.className = 'btn mini';
-  const updateSpineBtnLabel = () => {
-    btnSpinePhoto.innerHTML = `${ico('camera', 13)} ${b.spinePhotoId ? 'Trocar foto da lombada' : 'Foto real da lombada'}`;
+  coverBtns.append(btnCoverCam, btnCoverGal, btnRmCoverPhoto);
+  coverRight.append(inCoverUrl, coverBtns);
+  coverRow.append(coverPrevWrap, coverRight);
+
+  // Linha da Foto real da Lombada (Câmera ou Galeria)
+  const spineRow = document.createElement('div');
+  spineRow.className = 'book-photo-row';
+  spineRow.style.paddingTop = '8px';
+  spineRow.style.borderTop = '1px dashed var(--border)';
+
+  const spineLbl = document.createElement('span');
+  spineLbl.className = 'sub';
+  const updateSpineLbl = () => {
+    spineLbl.textContent = b.spinePhotoId ? 'Lombada: foto salva' : 'Foto da lombada:';
   };
-  updateSpineBtnLabel();
+  updateSpineLbl();
+
+  const spineBtns = document.createElement('div');
+  spineBtns.style.cssText = 'display:flex; gap:6px; flex-wrap:wrap;';
+
+  const btnSpineCam = document.createElement('button');
+  btnSpineCam.type = 'button'; btnSpineCam.className = 'btn mini';
+  btnSpineCam.innerHTML = `${ico('camera', 12)} Câmera`;
+
+  const btnSpineGal = document.createElement('button');
+  btnSpineGal.type = 'button'; btnSpineGal.className = 'btn mini';
+  btnSpineGal.innerHTML = `${ico('upload', 12)} Galeria`;
 
   const btnRmSpinePhoto = document.createElement('button');
   btnRmSpinePhoto.type = 'button';
   btnRmSpinePhoto.className = 'btn mini danger' + (b.spinePhotoId ? '' : ' hidden');
-  btnRmSpinePhoto.textContent = 'Remover foto';
+  btnRmSpinePhoto.textContent = 'Remover';
+
+  const afterSpineChange = () => {
+    updateSpineLbl();
+    btnRmSpinePhoto.classList.toggle('hidden', !b.spinePhotoId);
+  };
+  btnSpineCam.onclick = () => triggerBookPhotoFlow(b, 'spine', true, photoApi, afterSpineChange);
+  btnSpineGal.onclick = () => triggerBookPhotoFlow(b, 'spine', false, photoApi, afterSpineChange);
   btnRmSpinePhoto.onclick = () => {
     const oldId = b.spinePhotoId;
     b.spinePhotoId = '';
-    spinePhotoCache.delete(oldId);
+    photoCache.delete(oldId);
     if (oldId && photoApi?.deletePhoto) photoApi.deletePhoto(oldId).catch(() => {});
-    updateSpineBtnLabel();
-    btnRmSpinePhoto.classList.add('hidden');
+    afterSpineChange();
   };
 
-  btnSpinePhoto.onclick = () => {
-    if (!photoApi?.savePhoto) { alert('Função de fotos indisponível.'); return; }
-    const inp = document.createElement('input');
-    inp.type = 'file';
-    inp.accept = 'image/*';
-    inp.onchange = () => {
-      const file = inp.files?.[0];
-      if (!file) return;
-      openSpineCropModal(file, async (dataUrl) => {
-        editingModal = true;
-        const id = b.spinePhotoId || uid('sp');
-        spinePhotoCache.set(id, dataUrl);
-        b.spinePhotoId = id;
-        try { await photoApi.savePhoto(id, dataUrl); } catch (_) {}
-        updateSpineBtnLabel();
-        btnRmSpinePhoto.classList.remove('hidden');
-      });
-    };
-    inp.click();
-  };
-  spinePhotoRow.append(btnSpinePhoto, btnRmSpinePhoto);
+  spineBtns.append(btnSpineCam, btnSpineGal, btnRmSpinePhoto);
+  spineRow.append(spineLbl, spineBtns);
+  coverSection.append(coverRow, spineRow);
 
   const rowStatus = document.createElement('div');
   rowStatus.className = 'edit-row';
@@ -910,7 +1213,7 @@ function openBookModal(data, opts, onSave) {
 
   const colorLbl = document.createElement('div');
   colorLbl.className = 'sub';
-  colorLbl.textContent = 'Cor da lombada (também usada para ordenar por cor):';
+  colorLbl.textContent = 'Cor da lombada (usada quando sem foto e para ordenar por cor):';
   const colorRow = document.createElement('div');
   colorRow.className = 'spine-color-picker';
   const renderColorDots = () => {
@@ -943,11 +1246,11 @@ function openBookModal(data, opts, onSave) {
     sResults.innerHTML = '<div class="sub">Procurando capa e informações...</div>';
     const items = await searchBooksOnline(q);
     btnSearch.disabled = false;
-    btnSearch.innerHTML = `${ico('search', 13)} Capa`;
+    btnSearch.innerHTML = `${ico('search', 13)} Buscar`;
 
     sResults.innerHTML = '';
     if (!items.length) {
-      sResults.innerHTML = '<div class="sub">Nenhum resultado encontrado. Tente só o título principal.</div>';
+      sResults.innerHTML = '<div class="sub">Nenhum resultado encontrado. Tente só o título principal ou tire foto da capa.</div>';
       return;
     }
     items.forEach((it) => {
@@ -1044,7 +1347,11 @@ function openBookModal(data, opts, onSave) {
     del.onclick = () => {
       if (b.spinePhotoId && photoApi?.deletePhoto) {
         photoApi.deletePhoto(b.spinePhotoId).catch(() => {});
-        spinePhotoCache.delete(b.spinePhotoId);
+        photoCache.delete(b.spinePhotoId);
+      }
+      if (b.coverPhotoId && photoApi?.deletePhoto) {
+        photoApi.deletePhoto(b.coverPhotoId).catch(() => {});
+        photoCache.delete(b.coverPhotoId);
       }
       data.books = data.books.filter((x) => x.id !== b.id);
       data.roadmap = data.roadmap.filter((id) => id !== b.id);
@@ -1084,7 +1391,7 @@ function openBookModal(data, opts, onSave) {
     close(); onSave();
   };
   foot.append(cancel, save);
-  box.append(h, searchWrap, inAuthor, coverRow, spinePhotoRow, rowStatus, colorLbl, colorRow, rowHist, thLbl, thGrid, foot);
+  box.append(h, searchWrap, inAuthor, coverSection, rowStatus, colorLbl, colorRow, rowHist, thLbl, thGrid, foot);
   backdrop.appendChild(box);
   document.body.appendChild(backdrop);
   inTitle.focus();
@@ -1199,6 +1506,7 @@ function openBatchImportModal(data, onSave) {
             currentPage: Number(it.currentPage) || 0,
             lastReadDate: '',
             coverUrl: it.coverUrl || '',
+            coverPhotoId: '',
             spineColor: it.spineColor || '',
             spinePhotoId: '',
             shelfOrder: data.books.length,
@@ -1230,6 +1538,7 @@ function openBatchImportModal(data, onSave) {
             currentPage: 0,
             lastReadDate: '',
             coverUrl: '',
+            coverPhotoId: '',
             spineColor: '',
             spinePhotoId: '',
             shelfOrder: data.books.length,
@@ -1424,7 +1733,7 @@ function buildVirtualShelf(data, filteredBooks, containerWidth, callbacks) {
 
   ctrl.append(grpSel, themeSel);
 
-  const missingCovers = filteredBooks.filter((b) => !b.coverUrl);
+  const missingCovers = filteredBooks.filter((b) => !b.coverUrl && !b.coverPhotoId);
   if (missingCovers.length) {
     const autoBtn = document.createElement('button');
     autoBtn.className = 'btn mini';
@@ -1453,10 +1762,8 @@ function buildVirtualShelf(data, filteredBooks, containerWidth, callbacks) {
   }
   wrap.appendChild(ctrl);
 
-  // Largura fixa real de cada prateleira
   const maxRowWidth = Math.max(240, containerWidth - 52);
 
-  // Empacota prateleiras conforme modo
   let allShelves = [];
   if (shelfGroupBy === 'custom') {
     const ordered = getOrderedOwnedBooks(data, filteredBooks);
@@ -1477,7 +1784,6 @@ function buildVirtualShelf(data, filteredBooks, containerWidth, callbacks) {
     });
   }
 
-  // Divide em Estantes de 3 prateleiras cada
   const bookcases = [];
   for (let i = 0; i < allShelves.length; i += SHELVES_PER_BOOKCASE) {
     const slice = allShelves.slice(i, i + SHELVES_PER_BOOKCASE);
@@ -1497,26 +1803,23 @@ function buildVirtualShelf(data, filteredBooks, containerWidth, callbacks) {
   if (activeBookcaseIdx >= bookcases.length) activeBookcaseIdx = bookcases.length - 1;
   if (activeBookcaseIdx < 0) activeBookcaseIdx = 0;
 
-  // Navegador de Estantes (Estante 1 de N)
-  const navBar = document.createElement('div');
-  navBar.className = 'bookcase-nav';
-
-  const prevBtn = document.createElement('button');
-  prevBtn.className = 'btn mini';
-  prevBtn.innerHTML = ico('arrow-left', 13);
-  prevBtn.disabled = activeBookcaseIdx <= 0;
-  prevBtn.onclick = () => { activeBookcaseIdx--; onSave(true, false); };
-
-  const navCenter = document.createElement('div');
-  navCenter.className = 'bookcase-nav-center';
-  const navTitle = document.createElement('span');
-  navTitle.className = 'bookcase-nav-title';
-  navTitle.textContent = bookcases.length > 1
-    ? `Estante ${activeBookcaseIdx + 1} de ${bookcases.length}`
-    : `Estante 1`;
-  navCenter.appendChild(navTitle);
-
   if (bookcases.length > 1) {
+    const navBar = document.createElement('div');
+    navBar.className = 'bookcase-nav';
+
+    const prevBtn = document.createElement('button');
+    prevBtn.className = 'btn mini';
+    prevBtn.innerHTML = ico('arrow-left', 13);
+    prevBtn.disabled = activeBookcaseIdx <= 0;
+    prevBtn.onclick = () => { activeBookcaseIdx--; onSave(true, false); };
+
+    const navCenter = document.createElement('div');
+    navCenter.className = 'bookcase-nav-center';
+    const navTitle = document.createElement('span');
+    navTitle.className = 'bookcase-nav-title';
+    navTitle.textContent = `Estante ${activeBookcaseIdx + 1} de ${bookcases.length}`;
+    navCenter.appendChild(navTitle);
+
     const dots = document.createElement('div');
     dots.className = 'bookcase-dots';
     bookcases.forEach((_, idx) => {
@@ -1528,15 +1831,13 @@ function buildVirtualShelf(data, filteredBooks, containerWidth, callbacks) {
       dots.appendChild(d);
     });
     navCenter.appendChild(dots);
-  }
 
-  const nextBtn = document.createElement('button');
-  nextBtn.className = 'btn mini';
-  nextBtn.innerHTML = ico('arrow-right', 13);
-  nextBtn.disabled = activeBookcaseIdx >= bookcases.length - 1;
-  nextBtn.onclick = () => { activeBookcaseIdx++; onSave(true, false); };
+    const nextBtn = document.createElement('button');
+    nextBtn.className = 'btn mini';
+    nextBtn.innerHTML = ico('arrow-right', 13);
+    nextBtn.disabled = activeBookcaseIdx >= bookcases.length - 1;
+    nextBtn.onclick = () => { activeBookcaseIdx++; onSave(true, false); };
 
-  if (bookcases.length > 1) {
     navBar.append(prevBtn, navCenter, nextBtn);
     wrap.appendChild(navBar);
   }
@@ -1544,7 +1845,6 @@ function buildVirtualShelf(data, filteredBooks, containerWidth, callbacks) {
   const caseEl = document.createElement('div');
   caseEl.className = 'bookcase';
 
-  // Swipe horizontal para trocar de estante (quando há mais de 1 estante e não está arrastando livro)
   if (bookcases.length > 1) {
     let swX = 0, swY = 0;
     caseEl.addEventListener('touchstart', (e) => {
@@ -1723,7 +2023,6 @@ export function renderLivros(container, rawData, onSave, onReadToday, photoApi) 
   });
   container.appendChild(tabs);
 
-  // Banner "Próximo do Roteiro" após concluir um livro
   if (suggestNextBookId && activeTab === 'reading') {
     const nextBk = data.books.find((x) => x.id === suggestNextBookId);
     if (nextBk) {
@@ -1783,7 +2082,7 @@ export function renderLivros(container, rawData, onSave, onReadToday, photoApi) 
 
       const headWrap = document.createElement('div');
       headWrap.className = 'book-card-head';
-      if (b.coverUrl) headWrap.appendChild(makeBookCoverNode(b, false));
+      if (b.coverPhotoId || b.coverUrl) headWrap.appendChild(makeBookCoverNode(b, false, photoApi));
 
       const headInfo = document.createElement('div');
       headInfo.style.flex = '1';
@@ -2140,7 +2439,7 @@ export function renderLivros(container, rawData, onSave, onReadToday, photoApi) 
 
         const headWrap = document.createElement('div');
         headWrap.className = 'book-card-head';
-        if (b.coverUrl) headWrap.appendChild(makeBookCoverNode(b, false));
+        if (b.coverPhotoId || b.coverUrl) headWrap.appendChild(makeBookCoverNode(b, false, photoApi));
 
         const headInfo = document.createElement('div');
         headInfo.style.flex = '1';
@@ -2280,7 +2579,7 @@ export function renderLivros(container, rawData, onSave, onReadToday, photoApi) 
 
         const headWrap = document.createElement('div');
         headWrap.className = 'book-card-head';
-        if (b.coverUrl) headWrap.appendChild(makeBookCoverNode(b, false));
+        if (b.coverPhotoId || b.coverUrl) headWrap.appendChild(makeBookCoverNode(b, false, photoApi));
 
         const headInfo = document.createElement('div');
         headInfo.style.flex = '1';
