@@ -1,4 +1,3 @@
-js
 import { ico, icoEl } from './icons.js';
 
 const DEFAULT_THEMES = [
