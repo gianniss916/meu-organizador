@@ -4,6 +4,7 @@ import {
   getBibleInfoForDate, toggleBibleDayInData,
   expandWeeklyBlocksForDay, isOvernightBlock, isEndAtMidnight
 } from './org-data.js';
+import { ico, icoEl } from './icons.js';
 import { normalizeLivrosData } from './livros.js';
 import { normalizeEvolucaoData, setWeightForDate } from './evolucao.js';
 
@@ -53,7 +54,7 @@ function openConfigHabitModal(titleText, cfg, onSave) {
   row.className = 'edit-row';
   const selP = document.createElement('select');
   selP.className = 'inp';
-  [['manha', '🌅 Manhã'], ['tarde', '☀️ Tarde'], ['noite', '🌙 Noite'], ['qualquer', 'Qualquer hora']].forEach(([v, l]) => {
+  [['manha', 'Manhã'], ['tarde', 'Tarde'], ['noite', 'Noite'], ['qualquer', 'Qualquer hora']].forEach(([v, l]) => {
     const o = document.createElement('option');
     o.value = v; o.textContent = l;
     if ((cfg.period || 'noite') === v) o.selected = true;
@@ -112,7 +113,7 @@ function openHabitModal(org, existing, onSave) {
   row.className = 'edit-row';
   const selP = document.createElement('select');
   selP.className = 'inp';
-  [['manha', '🌅 Manhã'], ['tarde', '☀️ Tarde'], ['noite', '🌙 Noite'], ['qualquer', 'Qualquer hora']].forEach(([v, l]) => {
+  [['manha', 'Manhã'], ['tarde', 'Tarde'], ['noite', 'Noite'], ['qualquer', 'Qualquer hora']].forEach(([v, l]) => {
     const o = document.createElement('option');
     o.value = v; o.textContent = l;
     if (h.period === v) o.selected = true;
@@ -226,7 +227,7 @@ function openRelapseModal(org, bh, onSave) {
 }
 
 function buildHabitCard(opts) {
-  const { id, title, subtitle, logs, today, onToggleDate, onEdit, rerender } = opts;
+  const { id, iconName, title, subtitle, logs, today, onToggleDate, onEdit, rerender } = opts;
   const card = document.createElement('div');
   card.className = 'hab-card';
 
@@ -234,8 +235,9 @@ function buildHabitCard(opts) {
   top.className = 'hab-top';
   const info = document.createElement('div');
   const ttl = document.createElement('div');
-  ttl.className = 'hab-title';
-  ttl.textContent = title;
+  ttl.className = 'hab-title ico-text';
+  if (iconName) ttl.appendChild(icoEl(iconName, 16));
+  ttl.appendChild(document.createTextNode(title));
   const sub = document.createElement('div');
   sub.className = 'sub';
   sub.textContent = subtitle;
@@ -245,7 +247,8 @@ function buildHabitCard(opts) {
   btns.style.cssText = 'display:flex; gap:6px;';
   const calBtn = document.createElement('button');
   calBtn.className = 'btn mini' + (expandedHabitCalId === id ? ' on' : '');
-  calBtn.textContent = '📅';
+  calBtn.innerHTML = ico('calendar', 13);
+  calBtn.title = 'Calendário mensal';
   calBtn.onclick = () => {
     expandedHabitCalId = expandedHabitCalId === id ? null : id;
     rerender();
@@ -281,10 +284,10 @@ function buildHabitCard(opts) {
     calBox.className = 'hab-month-cal';
     const cNav = document.createElement('div');
     cNav.className = 'cal-nav';
-    const pB = document.createElement('button'); pB.className = 'btn mini'; pB.textContent = '‹';
+    const pB = document.createElement('button'); pB.className = 'btn mini'; pB.innerHTML = ico('arrow-left', 13);
     pB.onclick = () => { habitCalCursor.m--; if (habitCalCursor.m < 0) { habitCalCursor.m = 11; habitCalCursor.y--; } rerender(); };
     const lbl = document.createElement('strong'); lbl.textContent = `${MONTH_NAMES[habitCalCursor.m]} ${habitCalCursor.y}`;
-    const nB = document.createElement('button'); nB.className = 'btn mini'; nB.textContent = '›';
+    const nB = document.createElement('button'); nB.className = 'btn mini'; nB.innerHTML = ico('arrow-right', 13);
     nB.onclick = () => { habitCalCursor.m++; if (habitCalCursor.m > 11) { habitCalCursor.m = 0; habitCalCursor.y++; } rerender(); };
     cNav.append(pB, lbl, nB);
     calBox.appendChild(cNav);
@@ -322,7 +325,7 @@ export function renderHabitos(container, ctx) {
   gHead.innerHTML = '<div><h1>Bons Hábitos</h1><div class="sub">Toque para marcar ou ajustar dias anteriores</div></div>';
   const addG = document.createElement('button');
   addG.className = 'btn primary';
-  addG.textContent = '+ Bom Hábito';
+  addG.innerHTML = `${ico('plus', 14)} Bom Hábito`;
   addG.onclick = () => openHabitModal(org, null, saveOrg);
   gHead.appendChild(addG);
   container.appendChild(gHead);
@@ -344,11 +347,12 @@ export function renderHabitos(container, ctx) {
 
   gridGood.appendChild(buildHabitCard({
     id: '__biblia__',
-    title: '📖 Leitura da Bíblia',
+    iconName: 'book-open',
+    title: 'Leitura da Bíblia',
     subtitle: `${bibPLbl}${org.bibleConfig.time ? ' · ' + org.bibleConfig.time : ''} · Últimos 21 dias: ${bibDone21}/21 (${bibPct}%)`,
     logs: org.bibleConfig.logs,
     today,
-    onEdit: () => openConfigHabitModal('📖 Hábito: Leitura da Bíblia', org.bibleConfig, saveOrg),
+    onEdit: () => openConfigHabitModal('Hábito: Leitura da Bíblia', org.bibleConfig, saveOrg),
     rerender: () => renderHabitos(container, ctx),
     onToggleDate: (dIso) => {
       const logs = org.bibleConfig.logs;
@@ -374,11 +378,12 @@ export function renderHabitos(container, ctx) {
 
   gridGood.appendChild(buildHabitCard({
     id: '__livros__',
-    title: '📚 Leitura de Livros' + readingNames,
+    iconName: 'books',
+    title: 'Leitura de Livros' + readingNames,
     subtitle: `${bkPLbl}${org.bookConfig.time ? ' · ' + org.bookConfig.time : ''} · Últimos 21 dias: ${bkDone21}/21 (${bkPct}%)`,
     logs: org.bookConfig.logs,
     today,
-    onEdit: () => openConfigHabitModal('📚 Hábito: Leitura de Livros', org.bookConfig, saveOrg),
+    onEdit: () => openConfigHabitModal('Hábito: Leitura de Livros', org.bookConfig, saveOrg),
     rerender: () => renderHabitos(container, ctx),
     onToggleDate: (dIso) => {
       const logs = org.bookConfig.logs;
@@ -398,7 +403,8 @@ export function renderHabitos(container, ctx) {
   const wPct = Math.round((wDone21 / 21) * 100);
   gridGood.appendChild(buildHabitCard({
     id: '__peso__',
-    title: '⚖️ Pesagem matinal',
+    iconName: 'scale',
+    title: 'Pesagem matinal',
     subtitle: `Manhã · Últimos 21 dias: ${wDone21}/21 (${wPct}%)`,
     logs: wLogs,
     today,
@@ -433,6 +439,7 @@ export function renderHabitos(container, ctx) {
 
     gridGood.appendChild(buildHabitCard({
       id: h.id,
+      iconName: 'target',
       title: h.title,
       subtitle: `${pLbl}${h.time ? ' · ' + h.time : ''} · Consistência: ${completed}/${scheduled || 1} (${pct}%)`,
       logs: h.logs,
@@ -455,7 +462,7 @@ export function renderHabitos(container, ctx) {
   bHead.innerHTML = '<div><h1>Maus Hábitos (para largar)</h1><div class="sub">Contagem em dias + horas limpas</div></div>';
   const addB = document.createElement('button');
   addB.className = 'btn';
-  addB.textContent = '+ Mau Hábito';
+  addB.innerHTML = `${ico('plus', 14)} Mau Hábito`;
   addB.onclick = () => {
     const name = prompt('Qual mau hábito você quer largar?');
     if (!name || !name.trim()) return;
@@ -490,8 +497,8 @@ export function renderHabitos(container, ctx) {
       top.className = 'hab-top';
       const info = document.createElement('div');
       const ttl = document.createElement('div');
-      ttl.className = 'hab-title';
-      ttl.textContent = `🛡️ ${bh.title}`;
+      ttl.className = 'hab-title ico-text';
+      ttl.append(icoEl('shield', 16), document.createTextNode(bh.title));
 
       const timerEl = document.createElement('div');
       timerEl.className = 'bad-timer';
@@ -517,7 +524,7 @@ export function renderHabitos(container, ctx) {
 
       const delBtn = document.createElement('button');
       delBtn.className = 'btn mini';
-      delBtn.textContent = '✕';
+      delBtn.innerHTML = ico('x', 12);
       delBtn.onclick = () => {
         if (!confirm(`Remover "${bh.title}"?`)) return;
         org.habits.bad = org.habits.bad.filter((x) => x.id !== bh.id);
@@ -535,9 +542,9 @@ export function renderHabitos(container, ctx) {
 
 function getAllAllocatableHabits(org) {
   return [
-    { id: '__biblia__', label: '📖 Leitura da Bíblia' },
-    { id: '__livros__', label: '📚 Leitura de Livros' },
-    ...org.habits.good.map((h) => ({ id: h.id, label: `🎯 ${h.title}`, rawTitle: h.title }))
+    { id: '__biblia__', icon: 'book-open', label: 'Leitura da Bíblia', rawTitle: 'Leitura da Bíblia' },
+    { id: '__livros__', icon: 'books', label: 'Leitura de Livros', rawTitle: 'Leitura de Livros' },
+    ...org.habits.good.map((h) => ({ id: h.id, icon: 'target', label: h.title, rawTitle: h.title }))
   ];
 }
 
@@ -551,7 +558,8 @@ function openDayTemplatesModal(org, onSave) {
   backdrop.onclick = (e) => { if (e.target === backdrop) close(); };
 
   const h = document.createElement('h2');
-  h.textContent = '📋 Moldes de Dia (ex.: Dia de Prova)';
+  h.className = 'ico-text';
+  h.append(icoEl('layers', 18), document.createTextNode('Moldes de Dia'));
 
   const mkWrap = document.createElement('div');
   mkWrap.className = 'bib-panel';
@@ -595,7 +603,14 @@ function openDayTemplatesModal(org, onSave) {
     templates.forEach((tpl, tIdx) => {
       const card = document.createElement('div');
       card.className = 'tpl-row';
-      card.innerHTML = `<div><strong>${tpl.name}</strong><div class="sub">${tpl.blocks.length} blocos</div></div>`;
+      const head = document.createElement('div');
+      const st = document.createElement('strong');
+      st.textContent = tpl.name;
+      const sb = document.createElement('div');
+      sb.className = 'sub';
+      sb.textContent = `${tpl.blocks.length} blocos`;
+      head.append(st, sb);
+      card.appendChild(head);
 
       const applyWrap = document.createElement('div');
       applyWrap.style.cssText = 'display:grid; gap:6px; margin-top:6px;';
@@ -675,7 +690,7 @@ function openRoutineBlockModal(org, dayIdx, existing, defaultStart, prefillHabit
   const blk = existing ? JSON.parse(JSON.stringify(existing)) : {
     id: uid('rb'),
     seriesId: uid('ser'),
-    title: prefillHabit ? prefillHabit.rawTitle || prefillHabit.label.replace(/^[^\wÀ-ÿ]+\s*/, '') : '',
+    title: prefillHabit ? prefillHabit.rawTitle : '',
     start: startDef,
     end: endDef,
     kind: 'fixed',
@@ -715,16 +730,16 @@ function openRoutineBlockModal(org, dayIdx, existing, defaultStart, prefillHabit
   rowT.append(inS, inE);
 
   const overnightHint = document.createElement('div');
-  overnightHint.className = 'sub';
+  overnightHint.className = 'sub ico-text';
   overnightHint.style.cssText = 'font-size:12px; display:none;';
   const updateOvernightHint = () => {
     const tmp = { start: inS.value, end: inE.value };
     if (isOvernightBlock(tmp)) {
-      overnightHint.style.display = 'block';
-      overnightHint.textContent = `🌙 Cruza a meia-noite: aparece até 00:00 e continua de 00:00 às ${inE.value} no dia seguinte.`;
+      overnightHint.style.display = 'inline-flex';
+      overnightHint.innerHTML = `${ico('moon', 13)} Cruza a meia-noite: aparece até 00:00 e continua de 00:00 às ${inE.value} no dia seguinte.`;
     } else if (isEndAtMidnight(tmp)) {
-      overnightHint.style.display = 'block';
-      overnightHint.textContent = '🌙 Termina exatamente à meia-noite (00:00).';
+      overnightHint.style.display = 'inline-flex';
+      overnightHint.innerHTML = `${ico('moon', 13)} Termina exatamente à meia-noite (00:00).`;
     } else {
       overnightHint.style.display = 'none';
     }
@@ -756,7 +771,7 @@ function openRoutineBlockModal(org, dayIdx, existing, defaultStart, prefillHabit
   selHabit.onchange = () => {
     if (selHabit.value && !inTitle.value.trim()) {
       const found = getAllAllocatableHabits(org).find((x) => x.id === selHabit.value);
-      if (found) inTitle.value = found.rawTitle || found.label.replace(/^[^\wÀ-ÿ]+\s*/, '');
+      if (found) inTitle.value = found.rawTitle;
     }
   };
 
@@ -969,12 +984,12 @@ export function renderRotina(container, ctx) {
 
   const addBtn = document.createElement('button');
   addBtn.className = 'btn primary';
-  addBtn.textContent = '+ Bloco';
+  addBtn.innerHTML = `${ico('plus', 14)} Bloco`;
   addBtn.onclick = () => openRoutineBlockModal(org, routineSelectedDay, null, '08:00', null, saveOrg);
 
   const tplBtn = document.createElement('button');
   tplBtn.className = 'btn';
-  tplBtn.textContent = '📋 Moldes de dia';
+  tplBtn.innerHTML = `${ico('layers', 14)} Moldes de dia`;
   tplBtn.onclick = () => openDayTemplatesModal(org, saveOrg);
 
   const toggleWeekBtn = document.createElement('button');
@@ -1008,7 +1023,7 @@ export function renderRotina(container, ctx) {
 
   const newProfBtn = document.createElement('button');
   newProfBtn.className = 'btn mini';
-  newProfBtn.textContent = '+ Novo perfil';
+  newProfBtn.innerHTML = `${ico('plus', 12)} Novo perfil`;
   newProfBtn.onclick = () => {
     const name = prompt('Nome do novo perfil de rotina (ex.: Férias, Semestre UEM):');
     if (!name || !name.trim()) return;
@@ -1066,8 +1081,8 @@ export function renderRotina(container, ctx) {
     habBox.appendChild(lbl);
     unallocatedHabits.forEach((hb) => {
       const chip = document.createElement('button');
-      chip.className = 'routine-hab-chip';
-      chip.textContent = `+ ${hb.label}`;
+      chip.className = 'routine-hab-chip ico-text';
+      chip.append(icoEl('plus', 11), icoEl(hb.icon, 12), document.createTextNode(hb.label));
       chip.onclick = () => openRoutineBlockModal(org, routineSelectedDay, null, '08:00', hb, saveOrg);
       habBox.appendChild(chip);
     });
@@ -1158,7 +1173,7 @@ export function renderRotina(container, ctx) {
       const botPx = mapMinToY(eMin, bands);
       const hPx = Math.max(24, botPx - topPx);
       const isCompact = hPx < 42 || (eMin - sMin) <= 40;
-      const prefix = b.habitId === '__biblia__' ? '📖 ' : b.habitId === '__livros__' ? '📚 ' : b.habitId ? '🎯 ' : '';
+      const habIcon = b.habitId === '__biblia__' ? 'book-open' : b.habitId === '__livros__' ? 'books' : b.habitId ? 'target' : '';
       const timeLabel = b._overnightPart === 'start'
         ? `${b.start}–00:00 →`
         : b._overnightPart === 'end'
@@ -1178,11 +1193,12 @@ export function renderRotina(container, ctx) {
       }
 
       if (isCompact) {
-        el.textContent = `${timeLabel} · ${prefix}${b.title}`;
+        el.textContent = `${timeLabel} · ${b.title}`;
       } else {
         const t1 = document.createElement('div');
-        t1.className = 'r-block-title';
-        t1.textContent = prefix + b.title;
+        t1.className = 'r-block-title' + (habIcon ? ' ico-text' : '');
+        if (habIcon) t1.appendChild(icoEl(habIcon, 11));
+        t1.appendChild(document.createTextNode(b.title));
         const t2 = document.createElement('div');
         t2.className = 'r-block-time';
         t2.textContent = b._overnightPart === 'start' ? `${b.start}–00:00 (até ${b.end})` : timeLabel;
