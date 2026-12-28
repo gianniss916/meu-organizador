@@ -61,7 +61,6 @@ window.addEventListener('offline', () => setSyncStatus('warn', 'Modo offline'));
 
 function applyTheme(dark) {
   document.documentElement.setAttribute('data-theme', dark ? 'dark' : 'light');
-  themeBtn.textContent = dark ? '☀️' : '🌙';
   localStorage.setItem('org-theme', dark ? 'dark' : 'light');
 }
 themeBtn.onclick = () => applyTheme(document.documentElement.getAttribute('data-theme') !== 'dark');
@@ -121,6 +120,17 @@ async function saveModule(modName, payload, silent = false) {
   } catch (err) {
     setSyncStatus('warn', 'Erro ao sincronizar');
   }
+}
+
+function getPhotoApi() {
+  return {
+    savePhoto: (id, dataUrl) => setDoc(doc(db, 'users', currentUser.uid, 'photos', id), { dataUrl, at: Date.now() }),
+    loadPhoto: async (id) => {
+      const snap = await getDoc(doc(db, 'users', currentUser.uid, 'photos', id));
+      return snap.exists() ? snap.data().dataUrl : null;
+    },
+    deletePhoto: (id) => deleteDoc(doc(db, 'users', currentUser.uid, 'photos', id))
+  };
 }
 
 function syncExamTask(exam, facData) {
@@ -282,22 +292,19 @@ function renderCurrent() {
         state.org.bookConfig.logs = state.org.bookConfig.logs || {};
         state.org.bookConfig.logs[todayIso()] = true;
         saveModule('org', state.org, true);
-      }
+      },
+      getPhotoApi()
     );
   } else if (currentModule === 'evolucao') {
     topTitle.textContent = 'Evolução Física';
+    const photoApi = getPhotoApi();
     renderEvolucao(moduleView, state.evolucao, {
       saveEvo: (d) => {
         state.evolucao = d;
         renderCurrent();
         saveModule('evolucao', state.evolucao);
       },
-      savePhoto: (id, dataUrl) => setDoc(doc(db, 'users', currentUser.uid, 'photos', id), { dataUrl, at: Date.now() }),
-      loadPhoto: async (id) => {
-        const snap = await getDoc(doc(db, 'users', currentUser.uid, 'photos', id));
-        return snap.exists() ? snap.data().dataUrl : null;
-      },
-      deletePhoto: (id) => deleteDoc(doc(db, 'users', currentUser.uid, 'photos', id)),
+      ...photoApi,
       toast
     });
   } else {
