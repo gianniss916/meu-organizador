@@ -736,7 +736,7 @@ h1, h2, h3, .brand, .book-title, .hab-title, .tl-name, .pomo-clock {
   .mobile-only { display: none; }
 }
 
-/* ===== ESTANTE VIRTUAL V2 (ESTANTES FIXAS DE 3 PRATELEIRAS + DRAG + LOMBADA REAL) ===== */
+/* ===== ESTANTE VIRTUAL V2 (ESTANTES FIXAS DE 3 PRATELEIRAS + DRAG + 4 PONTOS) ===== */
 .view-switch {
   display: inline-flex;
   gap: 4px;
@@ -1026,24 +1026,47 @@ h1, h2, h3, .brand, .book-title, .hab-title, .tl-name, .pomo-clock {
   opacity: 0.75;
 }
 
-/* Recortador de Foto da Lombada */
+/* Recortador de 4 pontos (Lombada e Capa) */
+.quad-crop-modal {
+  max-width: 480px;
+}
 .crop-stage {
   display: flex;
   justify-content: center;
-  padding: 6px 0;
+  padding: 4px 0;
 }
 .crop-canvas {
   border-radius: 14px;
   border: 1px solid var(--border);
   touch-action: none;
-  cursor: grab;
+  cursor: crosshair;
   background: #070708;
+  max-width: 100%;
+  height: auto;
 }
-.crop-canvas:active { cursor: grabbing; }
 .crop-ctrls {
   display: flex;
   align-items: center;
+  justify-content: center;
+  gap: 8px;
+  flex-wrap: wrap;
+}
+
+/* Painel de fotos de Capa e Lombada */
+.book-photo-panel {
+  display: grid;
   gap: 10px;
+  padding: 12px;
+  border-radius: 16px;
+  background: rgba(12, 11, 10, 0.6);
+  border: 1px solid var(--border);
+}
+.book-photo-row {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 8px;
+  flex-wrap: wrap;
 }
 
 /* Capas e Ficha do Livro */
