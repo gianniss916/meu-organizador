@@ -135,11 +135,15 @@ function getBookSpineColor(book) {
 
 function getSpineDimensions(book) {
   const h = hashStr(book.id || book.title || 'book');
+  const height = 148 + (h % 34);
+  if (book.spinePhotoId && book.spineAspect > 0) {
+    const width = Math.max(24, Math.min(62, Math.round(height * book.spineAspect)));
+    return { width, height };
+  }
   const pages = Number(book.totalPages) || 0;
   const width = pages > 0
     ? Math.max(26, Math.min(50, Math.round(22 + pages / 18)))
     : 30 + (h % 10);
-  const height = 148 + (h % 34);
   return { width, height };
 }
 
@@ -420,6 +424,60 @@ function openQuadCropModal(file, mode, onConfirm) {
       };
       resetPoints();
 
+function openQuadCropModal(file, mode, onConfirm) {
+  const prevEditing = editingModal;
+  editingModal = true;
+  const reader = new FileReader();
+  reader.onload = () => {
+    const img = new Image();
+    img.onload = () => {
+      const backdrop = document.createElement('div');
+      backdrop.className = 'modal-backdrop';
+      const box = document.createElement('div');
+      box.className = 'modal-box quad-crop-modal';
+      const close = () => { editingModal = prevEditing; backdrop.remove(); };
+      backdrop.onclick = (e) => { if (e.target === backdrop) close(); };
+
+      const h = document.createElement('h2');
+      h.textContent = mode === 'cover' ? 'Ajustar foto da capa (4 pontos)' : 'Ajustar foto da lombada (4 pontos)';
+      const sub = document.createElement('div');
+      sub.className = 'sub';
+      sub.textContent = 'Coloque a linha "TOPO" na parte de cima do livro e arraste os 4 cantos para as quinas.';
+
+      const stage = document.createElement('div');
+      stage.className = 'crop-stage';
+      const canvas = document.createElement('canvas');
+      canvas.className = 'crop-canvas quad-canvas';
+      const previewImg = document.createElement('img');
+      previewImg.className = 'hidden';
+      previewImg.style.cssText = 'max-height:340px; max-width:100%; border-radius:8px; border:1px solid var(--border); box-shadow:0 10px 26px rgba(0,0,0,0.6);';
+      stage.append(canvas, previewImg);
+
+      let rot = 0;
+      let showingPreview = false;
+      let srcCanvas = buildRotatedSourceCanvas(img, rot, 1100);
+      let pts = [];
+      let activePt = -1;
+
+      const resetPoints = () => {
+        if (mode === 'spine') {
+          pts = [
+            { x: 0.36, y: 0.08 },
+            { x: 0.64, y: 0.08 },
+            { x: 0.64, y: 0.92 },
+            { x: 0.36, y: 0.92 }
+          ];
+        } else {
+          pts = [
+            { x: 0.14, y: 0.10 },
+            { x: 0.86, y: 0.10 },
+            { x: 0.86, y: 0.90 },
+            { x: 0.14, y: 0.90 }
+          ];
+        }
+      };
+      resetPoints();
+
       const setupCanvasSize = () => {
         const maxW = Math.min(window.innerWidth - 64, 400);
         const maxH = Math.min(window.innerHeight * 0.54, 460);
@@ -428,6 +486,30 @@ function openQuadCropModal(file, mode, onConfirm) {
         canvas.height = Math.max(180, Math.round(srcCanvas.height * ratio));
       };
       setupCanvasSize();
+
+      const buildWarpedResult = () => {
+        const quadSrc = pts.map((p) => ({
+          x: p.x * srcCanvas.width,
+          y: p.y * srcCanvas.height
+        }));
+        const dist = (a, b) => Math.hypot(a.x - b.x, a.y - b.y);
+        const quadW = (dist(quadSrc[0], quadSrc[1]) + dist(quadSrc[3], quadSrc[2])) / 2;
+        const quadH = (dist(quadSrc[0], quadSrc[3]) + dist(quadSrc[1], quadSrc[2])) / 2;
+        const rawAspect = quadH > 1 ? quadW / quadH : (mode === 'cover' ? 0.67 : 0.22);
+
+        let aspect, outW, outH;
+        if (mode === 'cover') {
+          aspect = Math.max(0.55, Math.min(0.85, rawAspect));
+          outH = 480;
+          outW = Math.round(outH * aspect);
+        } else {
+          aspect = Math.max(0.12, Math.min(0.42, rawAspect));
+          outH = 460;
+          outW = Math.round(outH * aspect);
+        }
+        const warped = warpQuadToRect(srcCanvas, quadSrc, outW, outH);
+        return { dataUrl: warped.toDataURL('image/jpeg', 0.82), aspect };
+      };
 
       const draw = () => {
         const ctx = canvas.getContext('2d');
@@ -438,7 +520,6 @@ function openQuadCropModal(file, mode, onConfirm) {
 
         const cPts = pts.map((p) => ({ x: p.x * cw, y: p.y * ch }));
 
-        // Escurece área externa usando evenodd
         ctx.save();
         ctx.fillStyle = 'rgba(7, 7, 8, 0.62)';
         ctx.beginPath();
@@ -450,7 +531,6 @@ function openQuadCropModal(file, mode, onConfirm) {
         ctx.closePath();
         ctx.fill('evenodd');
 
-        // Borda do quadrilátero
         ctx.strokeStyle = '#ede6d8';
         ctx.lineWidth = 2;
         ctx.beginPath();
@@ -461,7 +541,23 @@ function openQuadCropModal(file, mode, onConfirm) {
         ctx.closePath();
         ctx.stroke();
 
-        // 4 alças com mira central
+        // Destaque e etiqueta "TOPO" na aresta superior (p0 -> p1)
+        ctx.strokeStyle = '#9c8674';
+        ctx.lineWidth = 3.5;
+        ctx.beginPath();
+        ctx.moveTo(cPts[0].x, cPts[0].y);
+        ctx.lineTo(cPts[1].x, cPts[1].y);
+        ctx.stroke();
+
+        const topMidX = (cPts[0].x + cPts[1].x) / 2;
+        const topMidY = (cPts[0].y + cPts[1].y) / 2;
+        ctx.font = '700 10px sans-serif';
+        ctx.textAlign = 'center';
+        ctx.fillStyle = 'rgba(20, 18, 16, 0.85)';
+        ctx.fillRect(topMidX - 20, topMidY - 16, 40, 14);
+        ctx.fillStyle = '#ede6d8';
+        ctx.fillText('TOPO', topMidX, topMidY - 6);
+
         cPts.forEach((pt, idx) => {
           const isAct = idx === activePt;
           ctx.beginPath();
@@ -472,7 +568,6 @@ function openQuadCropModal(file, mode, onConfirm) {
           ctx.strokeStyle = '#ede6d8';
           ctx.stroke();
 
-          // Cruz de mira no centro exato do ponto
           ctx.beginPath();
           ctx.moveTo(pt.x - 5, pt.y);
           ctx.lineTo(pt.x + 5, pt.y);
@@ -483,14 +578,14 @@ function openQuadCropModal(file, mode, onConfirm) {
           ctx.stroke();
         });
 
-        // Lupa circular automática enquanto arrasta um ponto
+        // Lupa 3x automática ao arrastar um ponto
         if (activePt >= 0) {
           const ap = cPts[activePt];
-          const loupeR = 44;
+          const loupeR = 46;
           const placeRight = ap.x < cw * 0.5;
           const lx = placeRight ? cw - loupeR - 10 : loupeR + 10;
           const ly = loupeR + 10;
-          const zoom = 2.2;
+          const zoom = 3.0;
           const sx = pts[activePt].x * srcCanvas.width;
           const sy = pts[activePt].y * srcCanvas.height;
           const sampleR = (loupeR / zoom) * (srcCanvas.width / cw);
@@ -506,11 +601,11 @@ function openQuadCropModal(file, mode, onConfirm) {
             sx - sampleR, sy - sampleR, sampleR * 2, sampleR * 2,
             lx - loupeR, ly - loupeR, loupeR * 2, loupeR * 2
           );
-          ctx.strokeStyle = 'rgba(237, 230, 216, 0.9)';
+          ctx.strokeStyle = 'rgba(237, 230, 216, 0.92)';
           ctx.lineWidth = 1.5;
           ctx.beginPath();
-          ctx.moveTo(lx - 10, ly); ctx.lineTo(lx + 10, ly);
-          ctx.moveTo(lx, ly - 10); ctx.lineTo(lx, ly + 10);
+          ctx.moveTo(lx - 11, ly); ctx.lineTo(lx + 11, ly);
+          ctx.moveTo(lx, ly - 11); ctx.lineTo(lx, ly + 11);
           ctx.stroke();
           ctx.restore();
 
@@ -558,31 +653,54 @@ function openQuadCropModal(file, mode, onConfirm) {
       };
 
       const endDrag = () => {
-        if (activePt >= 0) {
-          activePt = -1;
-          draw();
-        }
+        if (activePt >= 0) { activePt = -1; draw(); }
       };
       canvas.onpointerup = endDrag;
       canvas.onpointercancel = endDrag;
 
       const tools = document.createElement('div');
       tools.className = 'crop-ctrls';
+
+      const prevBtn = document.createElement('button');
+      prevBtn.type = 'button'; prevBtn.className = 'btn mini';
+      prevBtn.textContent = 'Pré-visualizar';
+      prevBtn.onclick = () => {
+        showingPreview = !showingPreview;
+        if (showingPreview) {
+          const res = buildWarpedResult();
+          previewImg.src = res.dataUrl;
+          canvas.classList.add('hidden');
+          previewImg.classList.remove('hidden');
+          prevBtn.textContent = 'Voltar e ajustar';
+        } else {
+          previewImg.classList.add('hidden');
+          canvas.classList.remove('hidden');
+          prevBtn.textContent = 'Pré-visualizar';
+        }
+      };
+
       const rotBtn = document.createElement('button');
       rotBtn.type = 'button'; rotBtn.className = 'btn mini';
       rotBtn.innerHTML = `${ico('repeat', 12)} Girar 90°`;
       rotBtn.onclick = () => {
+        if (showingPreview) prevBtn.click();
         rot = (rot + 90) % 360;
         srcCanvas = buildRotatedSourceCanvas(img, rot, 1100);
         setupCanvasSize();
         resetPoints();
         draw();
       };
+
       const rstBtn = document.createElement('button');
       rstBtn.type = 'button'; rstBtn.className = 'btn mini';
-      rstBtn.textContent = 'Resetar pontos';
-      rstBtn.onclick = () => { resetPoints(); draw(); };
-      tools.append(rotBtn, rstBtn);
+      rstBtn.textContent = 'Resetar';
+      rstBtn.onclick = () => {
+        if (showingPreview) prevBtn.click();
+        resetPoints();
+        draw();
+      };
+
+      tools.append(prevBtn, rotBtn, rstBtn);
 
       const foot = document.createElement('div');
       foot.className = 'modal-foot';
@@ -594,16 +712,9 @@ function openQuadCropModal(file, mode, onConfirm) {
       okBtn.type = 'button'; okBtn.className = 'btn primary';
       okBtn.textContent = mode === 'cover' ? 'Usar capa' : 'Usar lombada';
       okBtn.onclick = () => {
-        const quadSrc = pts.map((p) => ({
-          x: p.x * srcCanvas.width,
-          y: p.y * srcCanvas.height
-        }));
-        const outW = mode === 'cover' ? 320 : 120;
-        const outH = mode === 'cover' ? 480 : 460;
-        const warped = warpQuadToRect(srcCanvas, quadSrc, outW, outH);
-        const dataUrl = warped.toDataURL('image/jpeg', 0.8);
+        const res = buildWarpedResult();
         close();
-        onConfirm(dataUrl);
+        onConfirm(res);
       };
 
       foot.append(cancel, okBtn);
@@ -634,12 +745,13 @@ function triggerBookPhotoFlow(book, mode, useCamera, photoApi, onUpdated) {
     return;
   }
   pickImageFile(useCamera, (file) => {
-    openQuadCropModal(file, mode, async (dataUrl) => {
+    openQuadCropModal(file, mode, async ({ dataUrl, aspect }) => {
       const field = mode === 'cover' ? 'coverPhotoId' : 'spinePhotoId';
       const prefix = mode === 'cover' ? 'cv' : 'sp';
       const id = book[field] || uid(prefix);
       photoCache.set(id, dataUrl);
       book[field] = id;
+      if (mode === 'spine') book.spineAspect = aspect;
       try {
         await photoApi.savePhoto(id, dataUrl);
       } catch (_) {}
@@ -675,6 +787,7 @@ function loadSpinePhotoInto(spineEl, photoId, photoApi) {
       img.draggable = false;
       spineEl.prepend(img);
     }
+    img.style.objectFit = 'fill';
     img.src = url;
   });
 }
@@ -1967,7 +2080,16 @@ export function renderLivros(container, rawData, onSave, onReadToday, photoApi) 
 
   const save = (rerender = true, persist = true) => {
     if (persist) onSave(data);
-    if (rerender) renderLivros(container, data, onSave, onReadToday, photoApi);
+    if (rerender) {
+      const prevY = window.scrollY;
+      const prevH = container.offsetHeight;
+      if (prevH > 0) container.style.minHeight = `${prevH}px`;
+      renderLivros(container, data, onSave, onReadToday, photoApi);
+      requestAnimationFrame(() => {
+        window.scrollTo(0, prevY);
+        container.style.minHeight = '';
+      });
+    }
   };
 
   const readingCount = data.books.filter((b) => b.status === 'reading').length;
@@ -2422,7 +2544,18 @@ export function renderLivros(container, rawData, onSave, onReadToday, photoApi) 
       if (libViewMode === 'shelf') {
         const w = listWrap.clientWidth || container.clientWidth || Math.min(window.innerWidth - 32, 1188);
         listWrap.appendChild(buildVirtualShelf(data, filtered, w, {
-          onSave: (rerender, persist) => save(rerender, persist),
+          onSave: (rerender, persist) => {
+            if (persist) onSave(data);
+            if (!rerender) return;
+            const prevY = window.scrollY;
+            const prevH = listWrap.offsetHeight;
+            if (prevH > 0) listWrap.style.minHeight = `${prevH}px`;
+            renderOwnedView();
+            requestAnimationFrame(() => {
+              window.scrollTo(0, prevY);
+              listWrap.style.minHeight = '';
+            });
+          },
           onStartReading: () => { activeTab = 'reading'; save(true); },
           photoApi
         }));
