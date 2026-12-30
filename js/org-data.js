@@ -221,7 +221,10 @@ export function isoToBibleDateStrings(iso) {
 
 export function getBibleInfoForDate(rawBiblia, iso) {
   const bData = normalizeBibliaData(rawBiblia);
-  const plan = bData.plans.find((p) => p.id === bData.activePlanId) || bData.plans[0];
+  const activePlans = bData.plans.filter((p) => !p.archived);
+  if (!activePlans.length) return null;
+
+  const plan = activePlans.find((p) => p.id === bData.activePlanId) || activePlans[0];
   if (!plan || !plan.schedule.length) return null;
 
   const doneSet = new Set(plan.done || []);
