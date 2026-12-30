@@ -191,7 +191,8 @@ export function normalizeOrgData(raw) {
       tickSound: !!raw.pomodoro?.tickSound,
       sessions: Array.isArray(raw.pomodoro?.sessions) ? raw.pomodoro.sessions : []
     },
-    uemSubjects: Array.isArray(raw.uemSubjects) ? raw.uemSubjects : []
+    uemSubjects: Array.isArray(raw.uemSubjects) ? raw.uemSubjects : [],
+    hiddenModules: Array.isArray(raw.hiddenModules) ? raw.hiddenModules : []
   };
 }
 
