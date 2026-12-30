@@ -1,5 +1,8 @@
 import { uid, todayIso, addDaysIso } from './org-data.js';
+import { ico, icoEl } from './icons.js';
 import { normalizeFaculdadeData, buildTodayStudyQueue } from './faculdade.js';
+
+const PAUSE_ICO = '<span class="ui-ico" aria-hidden="true"><svg viewBox="0 0 24 24" width="13" height="13" fill="currentColor"><rect x="6" y="5" width="4" height="14" rx="1.2"/><rect x="14" y="5" width="4" height="14" rx="1.2"/></svg></span>';
 
 let timerState = {
   phase: 'focus',
@@ -155,10 +158,10 @@ export function renderPomodoro(container, ctx) {
   const phaseRow = document.createElement('div');
   phaseRow.className = 'tabs';
   phaseRow.style.justifyContent = 'center';
-  [['focus', '🎯 Foco'], ['break', '☕ Pausa']].forEach(([p, lbl]) => {
+  [['focus', 'target', 'Foco'], ['break', 'clock', 'Pausa']].forEach(([p, ic, lbl]) => {
     const b = document.createElement('button');
-    b.className = 'tab' + (timerState.phase === p ? ' active' : '');
-    b.textContent = lbl;
+    b.className = 'tab ico-text' + (timerState.phase === p ? ' active' : '');
+    b.innerHTML = `${ico(ic, 13)} ${lbl}`;
     b.onclick = () => {
       if (timerState.running) return;
       timerState.phase = p;
@@ -186,7 +189,7 @@ export function renderPomodoro(container, ctx) {
   selSubj.appendChild(os0);
   activeSubjects.forEach((s) => {
     const o = document.createElement('option');
-    o.value = s.id; o.textContent = `🎓 ${s.name}`;
+    o.value = s.id; o.textContent = s.name;
     if (timerState.selectedSubjectId === s.id) o.selected = true;
     selSubj.appendChild(o);
   });
@@ -206,7 +209,7 @@ export function renderPomodoro(container, ctx) {
   selTask.appendChild(o0);
   org.tasks.filter((t) => !t.done).forEach((t) => {
     const o = document.createElement('option');
-    o.value = t.id; o.textContent = `✓ ${t.title}`;
+    o.value = t.id; o.textContent = t.title;
     if (timerState.selectedTaskId === t.id) o.selected = true;
     selTask.appendChild(o);
   });
@@ -308,7 +311,7 @@ export function renderPomodoro(container, ctx) {
   const startBtn = document.createElement('button');
   startBtn.className = 'btn primary';
   startBtn.style.minWidth = '130px';
-  startBtn.textContent = timerState.running ? '⏸ Pausar' : '▶ Iniciar';
+  startBtn.innerHTML = timerState.running ? `${PAUSE_ICO} Pausar` : `${ico('play', 12)} Iniciar`;
   startBtn.onclick = () => {
     if (timerState.running) {
       clearInterval(timerState.intervalId);
@@ -326,7 +329,7 @@ export function renderPomodoro(container, ctx) {
 
   const resetBtn = document.createElement('button');
   resetBtn.className = 'btn';
-  resetBtn.textContent = '↺ Zerar';
+  resetBtn.innerHTML = `${ico('repeat', 13)} Zerar`;
   resetBtn.onclick = () => {
     clearInterval(timerState.intervalId);
     timerState.intervalId = null;
@@ -342,13 +345,12 @@ export function renderPomodoro(container, ctx) {
 
   ctrlRow.append(startBtn, resetBtn);
 
-  // Salvar parcial quando pausado (se já correu >= 1 min)
   const elapsedMs = (timerState.plannedMinutes * 60000) - timerState.remainingMs;
   const elapsedMin = Math.round(elapsedMs / 60000);
   if (!timerState.running && timerState.phase === 'focus' && elapsedMin >= 1) {
     const partialBtn = document.createElement('button');
     partialBtn.className = 'btn mini';
-    partialBtn.textContent = `✓ Salvar parcial (+${elapsedMin} min)`;
+    partialBtn.innerHTML = `${ico('check', 12)} Salvar parcial (+${elapsedMin} min)`;
     partialBtn.onclick = () => {
       recordSession(elapsedMin);
       timerState.remainingMs = cfg.focusMin * 60000;
@@ -367,7 +369,7 @@ export function renderPomodoro(container, ctx) {
     const warmBtn = document.createElement('button');
     warmBtn.className = 'btn mini';
     warmBtn.style.marginBottom = '10px';
-    warmBtn.textContent = '⚡ Travou? Aquecimento de só 10 min';
+    warmBtn.innerHTML = `${ico('sparkles', 12)} Travou? Aquecimento de só 10 min`;
     warmBtn.onclick = () => startTimer(10);
     card.append(phaseRow, clockEl, ctrlRow, warmBtn);
   } else {
@@ -378,10 +380,10 @@ export function renderPomodoro(container, ctx) {
   parkRow.className = 'pomo-parking';
   const parkInp = document.createElement('input');
   parkInp.className = 'inp';
-  parkInp.placeholder = '🧠 Distração? Anote e jogue no Inbox sem parar...';
+  parkInp.placeholder = 'Distração? Anote e jogue no Inbox sem parar...';
   const parkBtn = document.createElement('button');
   parkBtn.className = 'btn mini';
-  parkBtn.textContent = '+ Inbox';
+  parkBtn.innerHTML = `${ico('inbox', 12)} Inbox`;
   const pushPark = () => {
     const v = parkInp.value.trim();
     if (!v) return;
@@ -473,8 +475,12 @@ export function renderPomodoro(container, ctx) {
       if (isCurrent) row.style.border = '1px solid var(--accent)';
 
       const txt = document.createElement('span');
-      txt.textContent = `${isDone ? '✓ ' : ''}${bk.minutes}m · ${bk.subjectName} (${bk.reason}${bk.topicHint ? ' — ' + bk.topicHint : ''})`;
-      if (isDone) txt.style.textDecoration = 'line-through';
+      txt.className = 'ico-text';
+      if (isDone) txt.appendChild(icoEl('check', 13, 'ico-done'));
+      const tSpan = document.createElement('span');
+      tSpan.textContent = `${bk.minutes}m · ${bk.subjectName} (${bk.reason}${bk.topicHint ? ' — ' + bk.topicHint : ''})`;
+      if (isDone) tSpan.style.textDecoration = 'line-through';
+      txt.appendChild(tSpan);
 
       const btns = document.createElement('div');
       btns.style.cssText = 'display:flex; gap:4px;';
@@ -489,7 +495,7 @@ export function renderPomodoro(container, ctx) {
         const skipB = document.createElement('button');
         skipB.className = 'btn mini';
         skipB.title = 'Pular para o fim da fila';
-        skipB.textContent = '🔀';
+        skipB.innerHTML = ico('arrow-down', 12);
         skipB.onclick = () => {
           timerState.skippedKeys.push(`${bk.idx}-${bk.subjectId}`);
           renderPomodoro(container, ctx);
@@ -523,7 +529,10 @@ export function renderPomodoro(container, ctx) {
       r.className = 'checkin-row';
       r.style.marginBottom = '6px';
       const label = [s.subjectName, s.examTitle, s.taskTitle].filter(Boolean).join(' · ') || 'Sessão livre';
-      r.textContent = `⏱️ ${s.minutes} min — ${label}`;
+      const sp = document.createElement('span');
+      sp.className = 'ico-text';
+      sp.append(icoEl('timer', 13, 'ico-muted'), document.createTextNode(`${s.minutes} min — ${label}`));
+      r.appendChild(sp);
       statsBox.appendChild(r);
     });
   }
