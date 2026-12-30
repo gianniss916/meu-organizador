@@ -15,6 +15,7 @@ const OPTIONAL_MODULES = [
   ['faculdade', 'Faculdade (UEM)']
 ];
 
+const splashView = document.getElementById('splashView');
 const authView = document.getElementById('authView');
 const appView = document.getElementById('appView');
 const topbarEl = document.querySelector('.topbar');
@@ -412,6 +413,7 @@ watchAuth((user) => {
   unsubs.forEach((u) => u());
   unsubs = [];
   currentUser = user;
+  if (splashView) splashView.classList.add('hidden');
 
   if (!user) {
     authView.classList.remove('hidden');
