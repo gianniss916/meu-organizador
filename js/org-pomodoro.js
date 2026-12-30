@@ -124,6 +124,7 @@ export function renderPomodoro(container, ctx) {
   const cfg = org.pomodoro;
   const fac = normalizeFaculdadeData(faculdade);
   const activeSubjects = fac.subjects.filter((s) => s.series === fac.activeSeries);
+  const hideFac = (org.hiddenModules || []).includes('faculdade');
 
   activeMount = { container, ctx };
 
@@ -133,8 +134,13 @@ export function renderPomodoro(container, ctx) {
     timerState.plannedMinutes = mins;
   }
 
-  const hideFac = (org.hiddenModules || []).includes('faculdade');
-  const queue = hideFac ? { blocks: [], doneCount: 0, statusNote: '' } : buildTodayStudyQueue(fac, org, cfg.focusMin);
+  const queue = hideFac
+    ? { blocks: [], doneCount: 0, statusNote: '' }
+    : buildTodayStudyQueue(fac, org, cfg.focusMin);
+  const orderedBlocks = [
+    ...queue.blocks.filter((b) => !timerState.skippedKeys.includes(`${b.idx}-${b.subjectId}`)),
+    ...queue.blocks.filter((b) => timerState.skippedKeys.includes(`${b.idx}-${b.subjectId}`))
+  ];
 
   if (!timerState.running && !timerState.selectedSubjectId && !timerState.selectedTaskId && orderedBlocks.length) {
     const nextIdx = Math.min(queue.doneCount, orderedBlocks.length - 1);
