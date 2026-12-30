@@ -6,7 +6,6 @@ import {
 } from './org-data.js';
 import { ico, icoEl } from './icons.js';
 import { normalizeLivrosData } from './livros.js';
-import { normalizeEvolucaoData, setWeightForDate } from './evolucao.js';
 
 let habitsEditing = false;
 let routineSelectedDay = new Date().getDay();
@@ -315,7 +314,7 @@ function buildHabitCard(opts) {
 }
 
 export function renderHabitos(container, ctx) {
-  const { org, biblia, livros, evolucao, saveOrg, saveBiblia, saveEvo } = ctx;
+  const { org, biblia, livros, saveOrg, saveBiblia } = ctx;
   const today = todayIso();
   if (badTicker) { clearInterval(badTicker); badTicker = null; }
   container.innerHTML = '';
@@ -390,36 +389,6 @@ export function renderHabitos(container, ctx) {
       if (logs[dIso] === true) delete logs[dIso];
       else logs[dIso] = true;
       saveOrg();
-    }
-  }));
-
-  const evoData = normalizeEvolucaoData(evolucao);
-  const wLogs = {};
-  evoData.weights.forEach((w) => { wLogs[w.date] = true; });
-  let wDone21 = 0;
-  for (let i = 0; i < 21; i++) {
-    if (wLogs[addDaysIso(today, -i)]) wDone21++;
-  }
-  const wPct = Math.round((wDone21 / 21) * 100);
-  gridGood.appendChild(buildHabitCard({
-    id: '__peso__',
-    iconName: 'scale',
-    title: 'Pesagem matinal',
-    subtitle: `Manhã · Últimos 21 dias: ${wDone21}/21 (${wPct}%)`,
-    logs: wLogs,
-    today,
-    onEdit: null,
-    rerender: () => renderHabitos(container, ctx),
-    onToggleDate: (dIso) => {
-      const cur = evoData.weights.find((w) => w.date === dIso);
-      const val = prompt(`Peso em ${formatIsoBr(dIso)} (kg) — deixe vazio para remover:`, cur ? cur.kg : '');
-      if (val === null) return;
-      if (!val.trim()) {
-        evoData.weights = evoData.weights.filter((w) => w.date !== dIso);
-        saveEvo(evoData);
-      } else {
-        saveEvo(setWeightForDate(evoData, dIso, val));
-      }
     }
   }));
 
