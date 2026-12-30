@@ -397,33 +397,6 @@ export function renderHabitos(container, ctx) {
     }));
   }
 
-  org.bookConfig.logs = org.bookConfig.logs || {};
-  const readingBooks = normalizeLivrosData(livros).books.filter((b) => b.status === 'reading');
-  let bkDone21 = 0;
-  for (let i = 0; i < 21; i++) {
-    if (org.bookConfig.logs[addDaysIso(today, -i)] === true) bkDone21++;
-  }
-  const bkPct = Math.round((bkDone21 / 21) * 100);
-  const bkPLbl = { manha: 'Manhã', tarde: 'Tarde', noite: 'Noite', qualquer: 'Qualquer hora' }[org.bookConfig.period || 'noite'];
-  const readingNames = readingBooks.length ? ` (${readingBooks.map((b) => b.title).slice(0, 2).join(', ')})` : '';
-
-  gridGood.appendChild(buildHabitCard({
-    id: '__livros__',
-    iconName: 'books',
-    title: 'Leitura de Livros' + readingNames,
-    subtitle: `${bkPLbl}${org.bookConfig.time ? ' · ' + org.bookConfig.time : ''} · Últimos 21 dias: ${bkDone21}/21 (${bkPct}%)`,
-    logs: org.bookConfig.logs,
-    today,
-    onEdit: () => openConfigHabitModal('Hábito: Leitura de Livros', org.bookConfig, saveOrg),
-    rerender: () => renderHabitos(container, ctx),
-    onToggleDate: (dIso) => {
-      const logs = org.bookConfig.logs;
-      if (logs[dIso] === true) delete logs[dIso];
-      else logs[dIso] = true;
-      saveOrg();
-    }
-  }));
-
   org.habits.good.forEach((h) => {
     let scheduled = 0, completed = 0;
     const daysSet = new Set(h.days || [0,1,2,3,4,5,6]);
