@@ -414,8 +414,9 @@ export function renderHoje(container, ctx) {
   const nowTime = nowHHMM();
   const nowMin = timeToMin(nowTime);
 
+  const hiddenMods = new Set(org.hiddenModules || []);
   const livrosData = normalizeLivrosData(livros);
-  const readingBooks = livrosData.books.filter((b) => b.status === 'reading');
+  const readingBooks = hiddenMods.has('livros') ? [] : livrosData.books.filter((b) => b.status === 'reading');
   const fac = normalizeFaculdadeData(faculdade);
 
   container.innerHTML = '';
@@ -427,8 +428,8 @@ export function renderHoje(container, ctx) {
     const days = Array.isArray(h.days) && h.days.length ? h.days : [0,1,2,3,4,5,6];
     return days.includes(tWd);
   });
-  const bibleToday = getBibleInfoForDate(biblia, today);
-  const showBookToday = readingBooks.length > 0 || org.bookConfig.logs?.[today] === true;
+  const bibleToday = hiddenMods.has('biblia') ? null : getBibleInfoForDate(biblia, today);
+  const showBookToday = !hiddenMods.has('livros') && (readingBooks.length > 0 || org.bookConfig.logs?.[today] === true);
 
   let totalDayItems = todayTasks.length + todayHabits.length;
   let doneDayItems =
@@ -496,7 +497,7 @@ export function renderHoje(container, ctx) {
     if (!days.includes(yWd)) return false;
     return h.logs?.[yesterday] === undefined;
   });
-  const yBible = getBibleInfoForDate(biblia, yesterday);
+  const yBible = hiddenMods.has('biblia') ? null : getBibleInfoForDate(biblia, yesterday);
   const showYBible = yBible && !yBible.done && org.bibleConfig.logs?.[yesterday] === undefined && !org.bibleConfig.dismissedYesterday?.[yesterday];
 
   const showYBook = readingBooks.length > 0 &&
@@ -1104,10 +1105,10 @@ export function renderHoje(container, ctx) {
   }
   colMain.appendChild(timelineSec);
 
-  const exams7 = fac.exams
+  const exams7 = hiddenMods.has('faculdade') ? [] : fac.exams
     .filter((ex) => !ex.done && ex.date >= today && daysBetween(today, ex.date) <= 7)
     .sort((a, b) => a.date.localeCompare(b.date));
-  const queue = buildTodayStudyQueue(fac, org, org?.pomodoro?.focusMin || 25);
+  const queue = hiddenMods.has('faculdade') ? { blocks: [], doneCount: 0 } : buildTodayStudyQueue(fac, org, org?.pomodoro?.focusMin || 25);
 
   if (exams7.length || queue.blocks.length) {
     const uemSec = document.createElement('section');
