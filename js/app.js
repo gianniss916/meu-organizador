@@ -2,7 +2,6 @@ import { db, loginEmail, logout, watchAuth, doc, onSnapshot, setDoc } from './fi
 import { getDoc, deleteDoc } from 'https://www.gstatic.com/firebasejs/10.12.5/firebase-firestore.js';
 import { renderBiblia, normalizeBibliaData, isBibliaEditing } from './biblia.js';
 import { renderLivros, normalizeLivrosData, getInitialLivrosData, isLivrosEditing } from './livros.js';
-import { renderEvolucao, normalizeEvolucaoData, isEvolucaoEditing } from './evolucao.js';
 import { renderFaculdade, normalizeFaculdadeData, getInitialFaculdadeData, isFaculdadeEditing } from './faculdade.js';
 import { normalizeOrgData, todayIso, uid } from './org-data.js';
 import { renderHoje, renderTarefas, renderCalendario, isTasksModalOpen } from './org-tasks-cal.js';
@@ -29,7 +28,6 @@ let unsubs = [];
 const state = {
   biblia: normalizeBibliaData(null),
   livros: getInitialLivrosData(),
-  evolucao: normalizeEvolucaoData(null),
   faculdade: getInitialFaculdadeData(),
   org: normalizeOrgData(null)
 };
@@ -211,7 +209,6 @@ function getOrgCtx() {
     org: state.org,
     biblia: state.biblia,
     livros: state.livros,
-    evolucao: state.evolucao,
     faculdade: state.faculdade,
     saveOrg: () => {
       renderCurrent();
@@ -222,18 +219,8 @@ function getOrgCtx() {
       renderCurrent();
       saveModule('biblia', state.biblia);
     },
-    saveEvo: (newEvo) => {
-      state.evolucao = newEvo;
-      renderCurrent();
-      saveModule('evolucao', state.evolucao);
-    },
     syncTaskCompletionToExam,
     sendToInbox,
-    openEvoTab: () => {
-      currentModule = 'evolucao';
-      renderCurrent();
-      window.scrollTo(0, 0);
-    },
     startPomodoro: (task) => {
       setPomodoroTask(task);
       currentModule = 'org';
@@ -295,18 +282,6 @@ function renderCurrent() {
       },
       getPhotoApi()
     );
-  } else if (currentModule === 'evolucao') {
-    topTitle.textContent = 'Evolução Física';
-    const photoApi = getPhotoApi();
-    renderEvolucao(moduleView, state.evolucao, {
-      saveEvo: (d) => {
-        state.evolucao = d;
-        renderCurrent();
-        saveModule('evolucao', state.evolucao);
-      },
-      ...photoApi,
-      toast
-    });
   } else {
     topTitle.textContent = 'Faculdade (UEM)';
     renderFaculdade(moduleView, state.faculdade, {
@@ -380,14 +355,6 @@ watchAuth((user) => {
     state.livros = normalizeLivrosData(snap.exists() ? snap.data() : null);
     if (!snap.exists() || snap.data().version !== 2) setDoc(livrosRef, { ...state.livros, updatedAt: Date.now() }).catch(() => {});
     if (currentModule === 'livros' && !isLivrosEditing()) renderCurrent();
-    else if (currentModule === 'org' && (currentOrgTab === 'hoje' || currentOrgTab === 'habitos') && !isTasksModalOpen() && !isHabitsEditing()) renderCurrent();
-  }));
-
-  const evoRef = doc(db, 'users', user.uid, 'modules', 'evolucao');
-  unsubs.push(onSnapshot(evoRef, (snap) => {
-    state.evolucao = normalizeEvolucaoData(snap.exists() ? snap.data() : null);
-    if (!snap.exists()) setDoc(evoRef, { ...state.evolucao, updatedAt: Date.now() }).catch(() => {});
-    if (currentModule === 'evolucao' && !isEvolucaoEditing()) renderCurrent();
     else if (currentModule === 'org' && (currentOrgTab === 'hoje' || currentOrgTab === 'habitos') && !isTasksModalOpen() && !isHabitsEditing()) renderCurrent();
   }));
 
