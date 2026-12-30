@@ -7,6 +7,13 @@ import { normalizeOrgData, todayIso, uid } from './org-data.js';
 import { renderHoje, renderTarefas, renderCalendario, isTasksModalOpen } from './org-tasks-cal.js';
 import { renderHabitos, renderRotina, isHabitsEditing } from './org-habits-routine.js';
 import { renderPomodoro, setPomodoroTask, setPomodoroStudyBlock } from './org-pomodoro.js';
+import { ico } from './icons.js';
+
+const OPTIONAL_MODULES = [
+  ['biblia', 'Bíblia'],
+  ['livros', 'Livros'],
+  ['faculdade', 'Faculdade (UEM)']
+];
 
 const authView = document.getElementById('authView');
 const appView = document.getElementById('appView');
@@ -16,9 +23,12 @@ const topTitle = document.getElementById('topTitle');
 const syncDot = document.getElementById('syncDot');
 const syncText = document.getElementById('syncText');
 const themeBtn = document.getElementById('themeBtn');
+const settingsBtn = document.getElementById('settingsBtn');
 const toastEl = document.getElementById('toast');
 const orgTabsEl = document.getElementById('orgTabs');
 const moduleNav = document.getElementById('moduleNav');
+
+if (settingsBtn) settingsBtn.innerHTML = ico('sliders', 14);
 
 let currentUser = null;
 let currentModule = 'org';
@@ -90,6 +100,73 @@ document.getElementById('loginForm').addEventListener('submit', async (e) => {
 });
 
 document.getElementById('logoutBtn').onclick = () => logout();
+
+function openSettingsModal() {
+  const backdrop = document.createElement('div');
+  backdrop.className = 'modal-backdrop';
+  const box = document.createElement('div');
+  box.className = 'modal-box';
+  const close = () => backdrop.remove();
+  backdrop.onclick = (e) => { if (e.target === backdrop) close(); };
+
+  const title = document.createElement('h2');
+  title.textContent = 'Ajustes da conta';
+
+  const accountSub = document.createElement('div');
+  accountSub.className = 'sub';
+  accountSub.textContent = currentUser?.email ? `Conectado como ${currentUser.email}` : '';
+
+  const secLbl = document.createElement('div');
+  secLbl.className = 'sec-title';
+  secLbl.style.marginTop = '6px';
+  secLbl.textContent = 'Módulos visíveis';
+
+  const hint = document.createElement('div');
+  hint.className = 'sub';
+  hint.textContent = 'Esconde ou mostra abas apenas nesta conta (os dados continuam salvos).';
+
+  const list = document.createElement('div');
+  list.className = 'edit-form';
+  list.style.marginTop = '4px';
+
+  const hiddenSet = new Set(state.org.hiddenModules || []);
+
+  OPTIONAL_MODULES.forEach(([key, label]) => {
+    const row = document.createElement('label');
+    row.className = 'checkin-row';
+    row.style.cursor = 'pointer';
+    const nameEl = document.createElement('span');
+    nameEl.textContent = label;
+    const cb = document.createElement('input');
+    cb.type = 'checkbox';
+    cb.checked = !hiddenSet.has(key);
+    cb.style.cssText = 'width:19px; height:19px; accent-color:var(--done); cursor:pointer;';
+    cb.onchange = () => {
+      if (cb.checked) hiddenSet.delete(key);
+      else hiddenSet.add(key);
+      state.org.hiddenModules = [...hiddenSet];
+      renderCurrent();
+      saveModule('org', state.org, true);
+    };
+    row.append(nameEl, cb);
+    list.appendChild(row);
+  });
+
+  const foot = document.createElement('div');
+  foot.className = 'modal-foot';
+  const doneBtn = document.createElement('button');
+  doneBtn.type = 'button';
+  doneBtn.className = 'btn primary';
+  doneBtn.textContent = 'Concluir';
+  doneBtn.onclick = close;
+  foot.appendChild(doneBtn);
+
+  box.append(title, accountSub, secLbl, hint, list, foot);
+  backdrop.appendChild(box);
+  document.body.appendChild(backdrop);
+}
+
+if (settingsBtn) settingsBtn.onclick = openSettingsModal;
 
 function countBibliaDone(raw) {
   const b = normalizeBibliaData(raw);
@@ -240,9 +317,19 @@ function getOrgCtx() {
 
 function renderCurrent() {
   topbarEl.classList.remove('nav-hidden');
+
+  const hiddenMods = new Set(state.org.hiddenModules || []);
+  if (currentModule !== 'org' && hiddenMods.has(currentModule)) {
+    currentModule = 'org';
+  }
+
   moduleNav.querySelectorAll('.mod-nav-btn').forEach((b) => {
-    b.classList.toggle('active', b.dataset.mod === currentModule);
+    const mod = b.dataset.mod;
+    b.classList.toggle('hidden', hiddenMods.has(mod));
+    b.classList.toggle('active', mod === currentModule);
   });
+  moduleNav.classList.toggle('hidden', OPTIONAL_MODULES.every(([k]) => hiddenMods.has(k)));
+
   orgTabsEl.classList.toggle('hidden', currentModule !== 'org');
   moduleView.className = 'container ' + (currentModule === 'org' ? `mod-org tab-${currentOrgTab}` : `mod-${currentModule}`);
 
