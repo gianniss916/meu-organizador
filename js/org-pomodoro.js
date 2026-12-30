@@ -133,11 +133,8 @@ export function renderPomodoro(container, ctx) {
     timerState.plannedMinutes = mins;
   }
 
-  const queue = buildTodayStudyQueue(fac, org, cfg.focusMin);
-  const orderedBlocks = [
-    ...queue.blocks.filter((b) => !timerState.skippedKeys.includes(`${b.idx}-${b.subjectId}`)),
-    ...queue.blocks.filter((b) => timerState.skippedKeys.includes(`${b.idx}-${b.subjectId}`))
-  ];
+  const hideFac = (org.hiddenModules || []).includes('faculdade');
+  const queue = hideFac ? { blocks: [], doneCount: 0, statusNote: '' } : buildTodayStudyQueue(fac, org, cfg.focusMin);
 
   if (!timerState.running && !timerState.selectedSubjectId && !timerState.selectedTaskId && orderedBlocks.length) {
     const nextIdx = Math.min(queue.doneCount, orderedBlocks.length - 1);
@@ -215,7 +212,8 @@ export function renderPomodoro(container, ctx) {
   });
   selTask.onchange = () => { timerState.selectedTaskId = selTask.value; };
 
-  linkWrap.append(selSubj, selTask);
+  if (hideFac) linkWrap.append(selTask);
+  else linkWrap.append(selSubj, selTask);
 
   const recordSession = (minsDone) => {
     const task = org.tasks.find((t) => t.id === timerState.selectedTaskId);
