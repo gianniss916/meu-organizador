@@ -1,4 +1,5 @@
 import { CHAPTER_VERSES, PERICOPES } from './biblia-dados.js';
+import { ico } from './icons.js';
 
 const DEFAULT_SCHEDULE = [
   {"d":1,"date":"17/ago","desc":"Mateus 1:1-25"},{"d":2,"date":"18/ago","desc":"Mateus 2:1-3:12"},
@@ -503,7 +504,7 @@ export function renderBiblia(container, rawData, onSave) {
 
   const newBtn = document.createElement('button');
   newBtn.className = 'btn' + (showNewPanel ? ' on' : '');
-  newBtn.textContent = showNewPanel ? 'Fechar' : '+ Novo Plano';
+  newBtn.innerHTML = showNewPanel ? `${ico('x', 13)} Fechar` : `${ico('plus', 13)} Novo Plano`;
   newBtn.onclick = () => { showNewPanel = !showNewPanel; editMode = false; showRebalance = false; renderBiblia(container, data, onSave); };
 
   const hideBtn = document.createElement('button');
@@ -529,7 +530,7 @@ export function renderBiblia(container, rawData, onSave) {
       const opt = document.createElement('option');
       opt.value = p.id;
       const pct = p.schedule.length ? Math.round(((p.done || []).length / p.schedule.length) * 100) : 0;
-      opt.textContent = `${p.archived ? '📦 [Arquivado] ' : ''}${p.title} (${pct}%)`;
+      opt.textContent = `${p.archived ? '[Arquivado] ' : ''}${p.title} (${pct}%)`;
       if (p.id === plan.id) opt.selected = true;
       sel.appendChild(opt);
     });
@@ -547,10 +548,10 @@ export function renderBiblia(container, rawData, onSave) {
 
     const tabs = document.createElement('div');
     tabs.className = 'tabs';
-    [['gen', '⚡ Gerador Inteligente'], ['imp', '📋 Importar Texto / JSON']].forEach(([k, lbl]) => {
+    [['gen', 'sparkles', 'Gerador Inteligente'], ['imp', 'upload', 'Importar Texto / JSON']].forEach(([k, ic, lbl]) => {
       const t = document.createElement('button');
-      t.className = 'tab' + (newTab === k ? ' active' : '');
-      t.textContent = lbl;
+      t.className = 'tab ico-text' + (newTab === k ? ' active' : '');
+      t.innerHTML = `${ico(ic, 13)} ${lbl}`;
       t.onclick = () => { newTab = k; renderBiblia(container, data, onSave); };
       tabs.appendChild(t);
     });
@@ -561,12 +562,15 @@ export function renderBiblia(container, rawData, onSave) {
       form.className = 'edit-form';
 
       const inTitle = document.createElement('input');
+      inTitle.className = 'inp';
       inTitle.placeholder = 'Nome do plano (ex.: Apocalipse a Gênesis 2027)';
 
       const rowBooks = document.createElement('div');
       rowBooks.className = 'edit-row';
       const selFrom = document.createElement('select');
+      selFrom.className = 'inp';
       const selTo = document.createElement('select');
+      selTo.className = 'inp';
       BOOK_NAMES.forEach((n, idx) => {
         const o1 = document.createElement('option'); o1.value = idx; o1.textContent = `De: ${n}`;
         const o2 = document.createElement('option'); o2.value = idx; o2.textContent = `Até: ${n}`;
@@ -577,10 +581,11 @@ export function renderBiblia(container, rawData, onSave) {
       rowBooks.append(selFrom, selTo);
 
       const selMode = document.createElement('select');
+      selMode.className = 'inp';
       [
-        ['pericope', '📖 Por Perícopes (não corta histórias no meio)'],
-        ['chapters', '📑 Por Capítulos (equilibrado por versículos)'],
-        ['verses', '🔢 Por Versículos (qualquer duração até no mesmo livro)']
+        ['pericope', 'Por Perícopes (não corta histórias no meio)'],
+        ['chapters', 'Por Capítulos (equilibrado por versículos)'],
+        ['verses', 'Por Versículos (qualquer duração até no mesmo livro)']
       ].forEach(([val, lbl]) => {
         const o = document.createElement('option');
         o.value = val; o.textContent = lbl;
@@ -590,9 +595,9 @@ export function renderBiblia(container, rawData, onSave) {
       const rowConfig = document.createElement('div');
       rowConfig.className = 'edit-row';
       const inStart = document.createElement('input');
-      inStart.type = 'date'; inStart.value = todayIso;
+      inStart.type = 'date'; inStart.className = 'inp'; inStart.value = todayIso;
       const inDays = document.createElement('input');
-      inDays.type = 'number'; inDays.min = '1'; inDays.max = '31102';
+      inDays.type = 'number'; inDays.className = 'inp'; inDays.min = '1'; inDays.max = '31102';
       inDays.value = '365'; inDays.placeholder = 'Qtd. de dias';
       rowConfig.append(inStart, inDays);
 
@@ -600,7 +605,7 @@ export function renderBiblia(container, rawData, onSave) {
       revWrap.className = 'bib-check-inline';
       const revCheck = document.createElement('input');
       revCheck.type = 'checkbox';
-      revWrap.append(revCheck, document.createTextNode('Ordem inversa também dentro de cada livro (ex.: do fim para o começo)'));
+      revWrap.append(revCheck, document.createTextNode('Ordem inversa também dentro de cada livro (do fim para o começo)'));
 
       const preview = document.createElement('div');
       preview.className = 'sub';
@@ -621,7 +626,7 @@ export function renderBiblia(container, rawData, onSave) {
         const avgV = Math.round(totalVerses / actualD);
         let msg = `${f > t ? 'Ordem inversa' : 'Ordem normal'}: ${BOOK_NAMES[f]} → ${BOOK_NAMES[t]} · ${totalUnits} ${unitName} (${totalVerses} vers.) · ~${avgV} vers./dia em ${actualD} dias.`;
         if (reqDays > totalUnits) {
-          msg += ` ⚠️ Esse trecho tem no máximo ${totalUnits} ${unitName}; para ${reqDays} dias, troque para "Por Versículos".`;
+          msg += ` Atenção: esse trecho tem no máximo ${totalUnits} ${unitName}; para ${reqDays} dias, troque para "Por Versículos".`;
         }
         preview.textContent = msg;
       };
@@ -665,10 +670,11 @@ export function renderBiblia(container, rawData, onSave) {
       form.className = 'edit-form';
 
       const inTitle = document.createElement('input');
+      inTitle.className = 'inp';
       inTitle.placeholder = 'Nome do plano (ex.: Plano Cronológico 2027)';
 
       const inStart = document.createElement('input');
-      inStart.type = 'date'; inStart.value = todayIso;
+      inStart.type = 'date'; inStart.className = 'inp'; inStart.value = todayIso;
 
       const help = document.createElement('div');
       help.className = 'sub';
@@ -720,11 +726,13 @@ export function renderBiblia(container, rawData, onSave) {
     form.className = 'edit-form';
 
     const inT = document.createElement('input');
+    inT.className = 'inp';
     inT.value = plan.title;
     inT.placeholder = 'Título do plano';
     inT.onchange = () => { plan.title = inT.value; saveAll(false); };
 
     const inS = document.createElement('input');
+    inS.className = 'inp';
     inS.value = plan.subtitle || '';
     inS.placeholder = 'Subtítulo';
     inS.onchange = () => { plan.subtitle = inS.value; saveAll(false); };
@@ -734,7 +742,7 @@ export function renderBiblia(container, rawData, onSave) {
 
     const markUntilBtn = document.createElement('button');
     markUntilBtn.className = 'btn';
-    markUntilBtn.textContent = '✓ Marcar até o dia...';
+    markUntilBtn.innerHTML = `${ico('check', 13)} Marcar até o dia...`;
     markUntilBtn.onclick = () => {
       const n = Number(prompt(`Marcar todos os dias do 1 até qual dia? (1 a ${plan.schedule.length})`));
       if (!n || n < 1) return;
@@ -745,12 +753,12 @@ export function renderBiblia(container, rawData, onSave) {
 
     const rebalBtn = document.createElement('button');
     rebalBtn.className = 'btn' + (showRebalance ? ' on' : '');
-    rebalBtn.textContent = '📅 Reagrupar até data final';
+    rebalBtn.innerHTML = `${ico('calendar', 13)} Reagrupar até data final`;
     rebalBtn.onclick = () => { showRebalance = !showRebalance; renderBiblia(container, data, onSave); };
 
     const archBtn = document.createElement('button');
     archBtn.className = 'btn';
-    archBtn.textContent = plan.archived ? 'Desarquivar plano' : '📦 Arquivar';
+    archBtn.innerHTML = plan.archived ? `${ico('inbox', 13)} Desarquivar` : `${ico('inbox', 13)} Arquivar`;
     archBtn.onclick = () => {
       plan.archived = !plan.archived;
       if (plan.archived) {
@@ -776,7 +784,6 @@ export function renderBiblia(container, rawData, onSave) {
     rowTools.append(markUntilBtn, rebalBtn, archBtn, delBtn);
     form.append(inT, inS, rowTools);
 
-    // Subpainel: Reagrupar mantendo data final fixa
     if (showRebalance) {
       const undoneCount = plan.schedule.filter((it) => !doneSet.has(it.d)).length;
       const box = document.createElement('div');
@@ -792,14 +799,14 @@ export function renderBiblia(container, rawData, onSave) {
       const wrapStart = document.createElement('label');
       wrapStart.innerHTML = '<span class="sub">Recomeçar em:</span>';
       const inReStart = document.createElement('input');
-      inReStart.type = 'date';
+      inReStart.type = 'date'; inReStart.className = 'inp';
       inReStart.value = todayIso;
       wrapStart.appendChild(inReStart);
 
       const wrapEnd = document.createElement('label');
       wrapEnd.innerHTML = '<span class="sub">Terminar em (fixo):</span>';
       const inReEnd = document.createElement('input');
-      inReEnd.type = 'date';
+      inReEnd.type = 'date'; inReEnd.className = 'inp';
       inReEnd.value = guessEndDateIso(plan);
       wrapEnd.appendChild(inReEnd);
 
@@ -820,7 +827,7 @@ export function renderBiblia(container, rawData, onSave) {
         }
         const days = daysBetweenIso(inReStart.value, inReEnd.value);
         if (days < 1) {
-          prevRe.textContent = '⚠️ A data final precisa ser igual ou maior que a data inicial.';
+          prevRe.textContent = 'A data final precisa ser igual ou maior que a data inicial.';
           applyReBtn.disabled = true;
           return;
         }
@@ -828,7 +835,7 @@ export function renderBiblia(container, rawData, onSave) {
         if (undoneCount > days) {
           prevRe.textContent = `${undoneCount} leituras pendentes serão reagrupadas em ${days} dias (alguns dias ficarão com 2 passagens curtas para terminar na data limite).`;
         } else {
-          prevRe.textContent = `${undoneCount} leituras pendentes em ${days} dias disponíveis (como há dias de folga, continuará 1 por dia e terminará antes do prazo!).`;
+          prevRe.textContent = `${undoneCount} leituras pendentes em ${days} dias disponíveis (como há dias de folga, continuará 1 por dia e terminará antes do prazo).`;
         }
       };
 
@@ -939,11 +946,11 @@ export function renderBiblia(container, rawData, onSave) {
     grp.appendChild(label);
   });
 
-  // BOTÃO FLUTUANTE: IR PARA HOJE / PRÓXIMO
+  // BOTÃO FLUTUANTE: IR PARA HOJE
   if (!editMode && plan.schedule.length > 0) {
     const fab = document.createElement('button');
-    fab.className = 'fab-today';
-    fab.textContent = '📍 Ir para hoje';
+    fab.className = 'fab-today ico-text';
+    fab.innerHTML = `${ico('pin', 14)} Ir para hoje`;
     fab.onclick = () => {
       const now = new Date();
       const ddmm = `${String(now.getDate()).padStart(2, '0')}/${MONTH_ABBR[now.getMonth()]}`;
