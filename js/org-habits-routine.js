@@ -329,41 +329,73 @@ export function renderHabitos(container, ctx) {
   gHead.appendChild(addG);
   container.appendChild(gHead);
 
+  const hiddenMods = new Set(org.hiddenModules || []);
   const gridGood = document.createElement('div');
   gridGood.className = 'habits-grid';
 
-  org.bibleConfig.logs = org.bibleConfig.logs || {};
-  const bibleToday = getBibleInfoForDate(biblia, today);
-  if (bibleToday?.done && org.bibleConfig.logs[today] !== true) {
-    org.bibleConfig.logs[today] = true;
-  }
-  let bibDone21 = 0;
-  for (let i = 0; i < 21; i++) {
-    if (org.bibleConfig.logs[addDaysIso(today, -i)] === true) bibDone21++;
-  }
-  const bibPct = Math.round((bibDone21 / 21) * 100);
-  const bibPLbl = { manha: 'Manhã', tarde: 'Tarde', noite: 'Noite', qualquer: 'Qualquer hora' }[org.bibleConfig.period || 'noite'];
-
-  gridGood.appendChild(buildHabitCard({
-    id: '__biblia__',
-    iconName: 'book-open',
-    title: 'Leitura da Bíblia',
-    subtitle: `${bibPLbl}${org.bibleConfig.time ? ' · ' + org.bibleConfig.time : ''} · Últimos 21 dias: ${bibDone21}/21 (${bibPct}%)`,
-    logs: org.bibleConfig.logs,
-    today,
-    onEdit: () => openConfigHabitModal('Hábito: Leitura da Bíblia', org.bibleConfig, saveOrg),
-    rerender: () => renderHabitos(container, ctx),
-    onToggleDate: (dIso) => {
-      const logs = org.bibleConfig.logs;
-      const newState = logs[dIso] !== true;
-      if (newState) logs[dIso] = true;
-      else delete logs[dIso];
-      if (dIso === today && bibleToday) {
-        saveBiblia(toggleBibleDayInData(biblia, bibleToday.planId, bibleToday.d, newState));
-      }
-      saveOrg();
+  if (!hiddenMods.has('biblia')) {
+    org.bibleConfig.logs = org.bibleConfig.logs || {};
+    const bibleToday = getBibleInfoForDate(biblia, today);
+    if (bibleToday?.done && org.bibleConfig.logs[today] !== true) {
+      org.bibleConfig.logs[today] = true;
     }
-  }));
+    let bibDone21 = 0;
+    for (let i = 0; i < 21; i++) {
+      if (org.bibleConfig.logs[addDaysIso(today, -i)] === true) bibDone21++;
+    }
+    const bibPct = Math.round((bibDone21 / 21) * 100);
+    const bibPLbl = { manha: 'Manhã', tarde: 'Tarde', noite: 'Noite', qualquer: 'Qualquer hora' }[org.bibleConfig.period || 'noite'];
+
+    gridGood.appendChild(buildHabitCard({
+      id: '__biblia__',
+      iconName: 'book-open',
+      title: 'Leitura da Bíblia',
+      subtitle: `${bibPLbl}${org.bibleConfig.time ? ' · ' + org.bibleConfig.time : ''} · Últimos 21 dias: ${bibDone21}/21 (${bibPct}%)`,
+      logs: org.bibleConfig.logs,
+      today,
+      onEdit: () => openConfigHabitModal('Hábito: Leitura da Bíblia', org.bibleConfig, saveOrg),
+      rerender: () => renderHabitos(container, ctx),
+      onToggleDate: (dIso) => {
+        const logs = org.bibleConfig.logs;
+        const newState = logs[dIso] !== true;
+        if (newState) logs[dIso] = true;
+        else delete logs[dIso];
+        if (dIso === today && bibleToday) {
+          saveBiblia(toggleBibleDayInData(biblia, bibleToday.planId, bibleToday.d, newState));
+        }
+        saveOrg();
+      }
+    }));
+  }
+
+  if (!hiddenMods.has('livros')) {
+    org.bookConfig.logs = org.bookConfig.logs || {};
+    const readingBooks = normalizeLivrosData(livros).books.filter((b) => b.status === 'reading');
+    let bkDone21 = 0;
+    for (let i = 0; i < 21; i++) {
+      if (org.bookConfig.logs[addDaysIso(today, -i)] === true) bkDone21++;
+    }
+    const bkPct = Math.round((bkDone21 / 21) * 100);
+    const bkPLbl = { manha: 'Manhã', tarde: 'Tarde', noite: 'Noite', qualquer: 'Qualquer hora' }[org.bookConfig.period || 'noite'];
+    const readingNames = readingBooks.length ? ` (${readingBooks.map((b) => b.title).slice(0, 2).join(', ')})` : '';
+
+    gridGood.appendChild(buildHabitCard({
+      id: '__livros__',
+      iconName: 'books',
+      title: 'Leitura de Livros' + readingNames,
+      subtitle: `${bkPLbl}${org.bookConfig.time ? ' · ' + org.bookConfig.time : ''} · Últimos 21 dias: ${bkDone21}/21 (${bkPct}%)`,
+      logs: org.bookConfig.logs,
+      today,
+      onEdit: () => openConfigHabitModal('Hábito: Leitura de Livros', org.bookConfig, saveOrg),
+      rerender: () => renderHabitos(container, ctx),
+      onToggleDate: (dIso) => {
+        const logs = org.bookConfig.logs;
+        if (logs[dIso] === true) delete logs[dIso];
+        else logs[dIso] = true;
+        saveOrg();
+      }
+    }));
+  }
 
   org.bookConfig.logs = org.bookConfig.logs || {};
   const readingBooks = normalizeLivrosData(livros).books.filter((b) => b.status === 'reading');
@@ -510,9 +542,12 @@ export function renderHabitos(container, ctx) {
 }
 
 function getAllAllocatableHabits(org) {
+  const hidden = new Set(org.hiddenModules || []);
+  const list = [];
+  if (!hidden.has('biblia')) list.push({ id: '__biblia__', icon: 'book-open', label: 'Leitura da Bíblia', rawTitle: 'Leitura da Bíblia' });
+  if (!hidden.has('livros')) list.push({ id: '__livros__', icon: 'books', label: 'Leitura de Livros', rawTitle: 'Leitura de Livros' });
   return [
-    { id: '__biblia__', icon: 'book-open', label: 'Leitura da Bíblia', rawTitle: 'Leitura da Bíblia' },
-    { id: '__livros__', icon: 'books', label: 'Leitura de Livros', rawTitle: 'Leitura de Livros' },
+    ...list,
     ...org.habits.good.map((h) => ({ id: h.id, icon: 'target', label: h.title, rawTitle: h.title }))
   ];
 }
