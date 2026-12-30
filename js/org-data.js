@@ -130,7 +130,8 @@ export function getInitialOrgData() {
     bookConfig: { period: 'noite', time: '', logs: {}, dismissedYesterday: {}, startedAt: todayIso() },
     evoConfig: { weightPeriod: 'manha', photoDismissed: {}, startedAt: todayIso() },
     pomodoro: { focusMin: 25, breakMin: 5, wakeLock: true, sound: true, tickSound: false, sessions: [] },
-    uemSubjects: []
+    uemSubjects: [],
+    hiddenModules: []
   };
 }
 
