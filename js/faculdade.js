@@ -2,6 +2,7 @@ import {
   uid, todayIso, addDaysIso, isoToWeekday, formatIsoBr, timeToMin,
   WEEKDAYS_SHORT, WEEKDAYS_FULL, getDayRoutineBlocks
 } from './org-data.js';
+import { ico, icoEl } from './icons.js';
 
 let activeTab = 'subjects'; // 'subjects' | 'exams' | 'schedule'
 let selectedSeries = null;
@@ -550,7 +551,7 @@ function openExamModal(data, existing, defaultSubjectId, onSaveExam, onDeleteExa
   row2.className = 'edit-row';
   const selDiff = document.createElement('select');
   selDiff.className = 'inp';
-  [['tranquila', '🟢 Tranquila (2h)'], ['media', '🟡 Média (4h)'], ['pesada', '🔴 Pesada (6h)']].forEach(([v, l]) => {
+  [['tranquila', 'Tranquila (2h)'], ['media', 'Média (4h)'], ['pesada', 'Pesada (6h)']].forEach(([v, l]) => {
     const o = document.createElement('option'); o.value = v; o.textContent = l;
     if (ex.difficulty === v) o.selected = true;
     selDiff.appendChild(o);
@@ -655,13 +656,20 @@ export function renderFaculdade(container, rawData, ctx) {
   // Topo
   const top = document.createElement('div');
   top.className = 'mod-top';
-  top.innerHTML = `<div><h1>🎓 Faculdade (UEM)</h1><div class="sub">Nutrição · Série ativa atual: ${data.activeSeries}ª Série · Média 6,0 (Exame 5,0)</div></div>`;
+  const topLeft = document.createElement('div');
+  const h1 = document.createElement('h1');
+  h1.className = 'ico-text';
+  h1.append(icoEl('grad-cap', 22), document.createTextNode('Faculdade (UEM)'));
+  const sub = document.createElement('div');
+  sub.className = 'sub';
+  sub.textContent = `Nutrição · Série ativa atual: ${data.activeSeries}ª Série · Média 6,0 (Exame 5,0)`;
+  topLeft.append(h1, sub);
 
   const topBtns = document.createElement('div');
   topBtns.style.cssText = 'display:flex; gap:6px; flex-wrap:wrap;';
   const addExBtn = document.createElement('button');
   addExBtn.className = 'btn primary';
-  addExBtn.textContent = '+ Prova / Entrega';
+  addExBtn.innerHTML = `${ico('plus', 13)} Prova / Entrega`;
   addExBtn.onclick = () => openExamModal(
     data, null, null,
     (ex) => { syncExamTask(ex, data); save(true); },
@@ -670,24 +678,24 @@ export function renderFaculdade(container, rawData, ctx) {
 
   const addSubjBtn = document.createElement('button');
   addSubjBtn.className = 'btn';
-  addSubjBtn.textContent = '+ Matéria';
+  addSubjBtn.innerHTML = `${ico('plus', 13)} Matéria`;
   addSubjBtn.onclick = () => openSubjectModal(data, null, () => save(true));
 
   topBtns.append(addExBtn, addSubjBtn);
-  top.appendChild(topBtns);
+  top.append(topLeft, topBtns);
   container.appendChild(top);
 
   // Abas principais da UEM
   const tabs = document.createElement('div');
   tabs.className = 'tabs';
   [
-    ['subjects', '📚 Matérias & Notas'],
-    ['exams', '📝 Provas & Estudo'],
-    ['schedule', '🕐 Horários']
-  ].forEach(([k, lbl]) => {
+    ['subjects', 'books', 'Matérias & Notas'],
+    ['exams', 'file-text', 'Provas & Estudo'],
+    ['schedule', 'clock', 'Horários']
+  ].forEach(([k, ic, lbl]) => {
     const b = document.createElement('button');
-    b.className = 'tab' + (activeTab === k ? ' active' : '');
-    b.textContent = lbl;
+    b.className = 'tab ico-text' + (activeTab === k ? ' active' : '');
+    b.innerHTML = `${ico(ic, 13)} ${lbl}`;
     b.onclick = () => { activeTab = k; renderFaculdade(container, data, ctx); };
     tabs.appendChild(b);
   });
@@ -700,7 +708,7 @@ export function renderFaculdade(container, rawData, ctx) {
     [1, 2, 3, 4].forEach((sr) => {
       const b = document.createElement('button');
       b.className = 'tab' + (selectedSeries === sr ? ' active' : '');
-      b.textContent = `${sr}ª Série` + (data.activeSeries === sr ? ' ★' : '');
+      b.textContent = `${sr}ª Série` + (data.activeSeries === sr ? ' · Atual' : '');
       b.onclick = () => { selectedSeries = sr; renderFaculdade(container, data, ctx); };
       serRow.appendChild(b);
     });
@@ -754,7 +762,7 @@ export function renderFaculdade(container, rawData, ctx) {
         ${s.code ? `<span class="badge type">${s.code}</span>` : ''}
       `;
       if (studied.total > 0) {
-        bRow.innerHTML += `<span class="badge type">⏱️ ${(studied.total / 60).toFixed(1)}h estudadas</span>`;
+        bRow.innerHTML += `<span class="badge type ico-text">${ico('timer', 11)} ${(studied.total / 60).toFixed(1)}h estudadas</span>`;
       }
 
       const title = document.createElement('div');
@@ -763,12 +771,11 @@ export function renderFaculdade(container, rawData, ctx) {
 
       const subLine = document.createElement('div');
       subLine.className = 'sub';
-      subLine.textContent = (s.professor ? `Prof. ${s.professor} · ` : '') + gInfo.statusText;
+      subLine.textContent = (s.professor ? `Prof. ${s.professor} · ` : '') + gInfo.statusText.replace(/[✅❌⚠️]\s*/g, '');
 
       head.append(bRow, title, subLine);
       card.appendChild(head);
 
-      // Barra de faltas (sempre visível em 2ª–4ª ou se já teve faltas)
       if (s.series > 1 || totalAbs > 0) {
         const absBox = document.createElement('div');
         absBox.className = 'uem-abs-row';
@@ -796,12 +803,10 @@ export function renderFaculdade(container, rawData, ctx) {
         card.appendChild(absBox);
       }
 
-      // Conteúdo expandido (Notas, Avaliações, Faltas histórico, Assunto da aula)
       if (isOpen) {
         const body = document.createElement('div');
         body.className = 'uem-subj-body';
 
-        // Assunto da aula de hoje (bem discreto e opcional)
         const noteRow = document.createElement('div');
         noteRow.className = 'edit-row';
         noteRow.style.gridTemplateColumns = '1fr auto';
@@ -811,12 +816,12 @@ export function renderFaculdade(container, rawData, ctx) {
         inClassNote.value = s.lastClassNote || '';
         inClassNote.onchange = () => { s.lastClassNote = inClassNote.value.trim(); save(false); };
         const edSubjBtn = document.createElement('button');
-        edSubjBtn.className = 'btn mini'; edSubjBtn.textContent = '⚙️ Editar matéria';
+        edSubjBtn.className = 'btn mini';
+        edSubjBtn.innerHTML = `${ico('sliders', 12)} Editar matéria`;
         edSubjBtn.onclick = () => openSubjectModal(data, s, () => save(true));
         noteRow.append(inClassNote, edSubjBtn);
         body.appendChild(noteRow);
 
-        // Notas por Etapa (para 2ª-4ª série, ou se não usar nota manual)
         if (!gInfo.isManual) {
           const stWrap = document.createElement('div');
           stWrap.className = 'uem-stages';
@@ -846,7 +851,7 @@ export function renderFaculdade(container, rawData, ctx) {
               vIn.placeholder = 'Nota'; vIn.value = it.score !== null && it.score !== undefined ? it.score : '';
               vIn.onchange = () => { it.score = vIn.value !== '' ? Number(vIn.value) : null; save(true); };
               const del = document.createElement('button');
-              del.className = 'btn mini danger'; del.textContent = '✕';
+              del.className = 'btn mini danger'; del.innerHTML = ico('x', 12);
               del.onclick = () => { st.items.splice(idx, 1); save(true); };
               r.append(tIn, vIn, del);
               itemsEl.appendChild(r);
@@ -855,7 +860,7 @@ export function renderFaculdade(container, rawData, ctx) {
             const stTools = document.createElement('div');
             stTools.style.cssText = 'display:flex; gap:6px; flex-wrap:wrap; align-items:center;';
             const addEv = document.createElement('button');
-            addEv.className = 'btn mini'; addEv.textContent = '+ Avaliação / Extra';
+            addEv.className = 'btn mini'; addEv.innerHTML = `${ico('plus', 12)} Avaliação / Extra`;
             addEv.onclick = () => {
               st.items = st.items || [];
               st.items.push({ id: uid('ev'), title: 'Prova', score: null });
@@ -888,7 +893,6 @@ export function renderFaculdade(container, rawData, ctx) {
           body.appendChild(stWrap);
         }
 
-        // Histórico de faltas
         if ((s.absences || []).length) {
           const abHist = document.createElement('div');
           abHist.className = 'sub';
@@ -898,7 +902,7 @@ export function renderFaculdade(container, rawData, ctx) {
             const chip = document.createElement('button');
             chip.className = 'btn mini';
             chip.style.margin = '2px';
-            chip.textContent = `${formatIsoBr(ab.date)} (+${ab.count}) ✕`;
+            chip.innerHTML = `${formatIsoBr(ab.date)} (+${ab.count}) ${ico('x', 11)}`;
             chip.onclick = () => { s.absences.splice(idx, 1); save(true); };
             abHist.appendChild(chip);
           });
@@ -918,7 +922,6 @@ export function renderFaculdade(container, rawData, ctx) {
   if (activeTab === 'exams') {
     const queue = buildTodayStudyQueue(data, org, org?.pomodoro?.focusMin || 25);
 
-    // Visão próximas 2 semanas (1 linha limpa!)
     const in14 = data.exams
       .filter((ex) => !ex.done && ex.date >= today && daysBetween(today, ex.date) <= 14)
       .sort((a, b) => a.date.localeCompare(b.date));
@@ -940,13 +943,12 @@ export function renderFaculdade(container, rawData, ctx) {
     radarBar.append(rTitle, rLine);
     container.appendChild(radarBar);
 
-    // Plano sugerido de hoje (Fila Intercalada)
     if (queue.blocks.length) {
       const qBox = document.createElement('div');
       qBox.className = 'bib-panel';
       qBox.innerHTML = `
         <div class="sec-head">
-          <strong>🎯 Sugestão intercalada de hoje (${queue.doneCount}/${queue.blocks.length} blocos feitos)</strong>
+          <strong class="ico-text">${ico('target', 14)} Sugestão intercalada de hoje (${queue.doneCount}/${queue.blocks.length} blocos feitos)</strong>
         </div>
         <div class="sub" style="margin-bottom:10px;">${queue.statusNote}</div>
       `;
@@ -958,7 +960,7 @@ export function renderFaculdade(container, rawData, ctx) {
         txt.textContent = `${idx + 1}. ${bk.minutes} min · ${bk.subjectName} (${bk.reason}${bk.topicHint ? ' — ' + bk.topicHint : ''})`;
         const btn = document.createElement('button');
         btn.className = 'btn mini primary';
-        btn.textContent = '▶ Estudar';
+        btn.innerHTML = `${ico('play', 11)} Estudar`;
         btn.onclick = () => startStudyBlock(bk);
         row.append(txt, btn);
         qBox.appendChild(row);
@@ -966,12 +968,11 @@ export function renderFaculdade(container, rawData, ctx) {
       container.appendChild(qBox);
     }
 
-    // Cards das Provas / Entregas
     const pendingExams = data.exams.filter((e) => !e.done).sort((a, b) => a.date.localeCompare(b.date));
     if (!pendingExams.length) {
       const emp = document.createElement('div');
       emp.className = 'soon-box';
-      emp.innerHTML = '<div class="sub">Nenhuma prova ou entrega pendente. Clique em "+ Prova / Entrega" para cadastrar!</div>';
+      emp.innerHTML = '<div class="sub">Nenhuma prova ou entrega pendente. Clique em "+ Prova / Entrega" para cadastrar.</div>';
       container.appendChild(emp);
       return;
     }
@@ -990,11 +991,11 @@ export function renderFaculdade(container, rawData, ctx) {
 
       const bRow = document.createElement('div');
       bRow.className = 'badge-row';
-      const dBadge = dLeft < 0 ? 'Atrasada' : dLeft === 0 ? 'HOJE!' : `Em ${dLeft} dias (${formatIsoBr(ex.date)})`;
+      const dBadge = dLeft < 0 ? 'Atrasada' : dLeft === 0 ? 'HOJE' : `Em ${dLeft} dias (${formatIsoBr(ex.date)})`;
       bRow.innerHTML = `
         <span class="badge type">${ex.type}</span>
         <span class="badge type">${dBadge}</span>
-        <span class="badge type">${ex.difficulty === 'pesada' ? '🔴 Pesada' : ex.difficulty === 'media' ? '🟡 Média' : '🟢 Tranquila'}</span>
+        <span class="badge type">${ex.difficulty === 'pesada' ? 'Pesada' : ex.difficulty === 'media' ? 'Média' : 'Tranquila'}</span>
       `;
 
       const ttl = document.createElement('div');
@@ -1011,14 +1012,13 @@ export function renderFaculdade(container, rawData, ctx) {
         <div class="progress-bar"><div class="progress-fill read" style="width:${pct}%"></div></div>
       `;
 
-      // Termômetro de confiança
       const confRow = document.createElement('div');
       confRow.className = 'tabs';
       confRow.style.margin = '10px 0 6px';
       [
-        ['need', '😰 Preciso estudar'],
-        ['meh', '😐 Mais ou menos'],
-        ['ok', '😎 Confiante']
+        ['need', 'Preciso estudar'],
+        ['meh', 'Mais ou menos'],
+        ['ok', 'Confiante']
       ].forEach(([ck, cl]) => {
         const b = document.createElement('button');
         b.className = 'tab' + (ex.confidence === ck ? ' active' : '');
@@ -1029,7 +1029,6 @@ export function renderFaculdade(container, rawData, ctx) {
 
       card.append(bRow, ttl, prog, confRow);
 
-      // Tópicos de revisão
       if ((ex.topics || []).length) {
         const tpBox = document.createElement('div');
         tpBox.className = 'uem-topics-list';
@@ -1048,7 +1047,7 @@ export function renderFaculdade(container, rawData, ctx) {
       foot.className = 'card-foot';
       const stBtn = document.createElement('button');
       stBtn.className = 'btn mini primary';
-      stBtn.textContent = '▶ Pomodoro';
+      stBtn.innerHTML = `${ico('play', 11)} Pomodoro`;
       stBtn.onclick = () => startStudyBlock({
         subjectId: ex.subjectId,
         subjectName: subj ? subj.name : '',
@@ -1058,7 +1057,7 @@ export function renderFaculdade(container, rawData, ctx) {
 
       const doneBtn = document.createElement('button');
       doneBtn.className = 'btn mini';
-      doneBtn.textContent = '✓ Concluir';
+      doneBtn.innerHTML = `${ico('check', 12)} Concluir`;
       doneBtn.onclick = () => {
         ex.done = true;
         syncExamTask(ex, data);
@@ -1090,7 +1089,7 @@ export function renderFaculdade(container, rawData, ctx) {
   const syncBtn = document.createElement('button');
   syncBtn.className = 'btn primary';
   syncBtn.style.marginTop = '8px';
-  syncBtn.textContent = '🗓️ Sincronizar aulas com a Rotina Semanal';
+  syncBtn.innerHTML = `${ico('calendar', 14)} Sincronizar aulas com a Rotina Semanal`;
   syncBtn.onclick = () => {
     syncRoutine(curSubjs);
     toast('Aulas enviadas para a Rotina!');
